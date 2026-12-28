@@ -1,4 +1,4 @@
-name: Dezor Release
+name: Pale Moon Release
 
 on:
   workflow_dispatch:
@@ -14,18 +14,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Resolve latest Dezor version
+      - name: Resolve latest Pale Moon version
         id: version
         run: |
-          LATEST_VERSION=$(curl -fsSL "https://aur.archlinux.org/rpc/?v=5&type=info&arg[]=dezor" | jq -r '.results[0].Version' | cut -d'-' -f1)
+          REDIRECT_URL="https://www.palemoon.org/download.php?mirror=us&bits=64&type=linuxgtk3"
+          EFFECTIVE_URL=$(curl -fsIL -o /dev/null -w '%{url_effective}' "$REDIRECT_URL" || true)
+          REDIRECT_VERSION=$(echo "$EFFECTIVE_URL" | grep -oE 'palemoon-[0-9]+(\.[0-9]+)+' | head -n 1 | sed 's/^palemoon-//' || true)
+          BREW_VERSION=$(curl -fsSL "https://formulae.brew.sh/api/cask/pale-moon.json" | jq -r '.version // empty' || true)
+
+          LATEST_VERSION="${REDIRECT_VERSION:-$BREW_VERSION}"
           if [ -z "$LATEST_VERSION" ] || [ "$LATEST_VERSION" = "null" ]; then
-            echo "Failed to resolve latest Dezor version" >&2
+            echo "Failed to resolve latest Pale Moon version" >&2
             exit 1
           fi
-          DL="https://cdn.dezor.net/updates/net.dezor.browser/linux/Dezor-v${LATEST_VERSION}-x86_64.AppImage"
+
+          EXPECTED_FILE="palemoon-${LATEST_VERSION}.linux-x86_64-gtk3.tar.xz"
+          if echo "$EFFECTIVE_URL" | grep -q "${EXPECTED_FILE}$"; then
+            DL="$EFFECTIVE_URL"
+          else
+            DL="https://rm-us.palemoon.org/release/${EXPECTED_FILE}"
+          fi
+
           echo "version=${LATEST_VERSION}" >> "$GITHUB_OUTPUT"
           echo "dl=${DL}" >> "$GITHUB_OUTPUT"
-          echo "Detected Dezor version: ${LATEST_VERSION}"
+          echo "Detected Pale Moon version: ${LATEST_VERSION}"
           echo "Download URL: ${DL}"
 
       - name: Check if release already exists
@@ -65,39 +77,46 @@ jobs:
           echo "dl_size=${dl_size}" >> "$GITHUB_OUTPUT"
           echo "HTTP ${http_code}, Content-Type: ${content_type}, Size: ${dl_size}"
 
-      - name: Download Dezor AppImage
+      - name: Download and convert .tar.xz to .tar.gz
+        id: package
         if: steps.check-release.outputs.exists == 'false'
         env:
           VERSION: ${{ steps.version.outputs.version }}
           DL: ${{ steps.version.outputs.dl }}
         run: |
-          ASSET="Dezor-${VERSION}-x86_64.AppImage"
-          curl -fL --retry 3 -o "$ASSET" "$DL"
-          chmod +x "$ASSET"
-          sha256sum "$ASSET" > "${ASSET}.sha256"
-          cat "${ASSET}.sha256"
+          XZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.xz"
+          GZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.gz"
+          curl -fL --retry 3 -o "$XZ_FILE" "$DL"
+          xz -dc "$XZ_FILE" | gzip -9 > "$GZ_FILE"
+          gzip -t "$GZ_FILE"
+          sha256sum "$GZ_FILE" > "${GZ_FILE}.sha256"
+          GZ_SIZE=$(numfmt --to=iec "$(stat -c%s "$GZ_FILE")")
+          echo "gz_size=${GZ_SIZE}" >> "$GITHUB_OUTPUT"
+          cat "${GZ_FILE}.sha256"
 
       - name: Create GitHub Release
         if: steps.check-release.outputs.exists == 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
-          DL_SIZE: ${{ steps.verify.outputs.dl_size }}
+          GZ_SIZE: ${{ steps.package.outputs.gz_size }}
         run: |
-          ASSET="Dezor-${VERSION}-x86_64.AppImage"
-          gh release create "v${VERSION}" "$ASSET" "${ASSET}.sha256" \
+          GZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.gz"
+          gh release create "v${VERSION}" "$GZ_FILE" "${GZ_FILE}.sha256" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Dezor ${VERSION}" \
+            --title "Pale Moon ${VERSION}" \
             --notes "$(cat <<EOF
-          Automated release of Dezor ${VERSION} for Linux (x86_64).
+          Automated release of Pale Moon ${VERSION} for Linux (x86_64, GTK3).
 
           ## Downloads
-          - \`${ASSET}\` (${DL_SIZE})
-          - \`${ASSET}.sha256\`
+          - \`${GZ_FILE}\` (${GZ_SIZE})
+          - \`${GZ_FILE}.sha256\`
+
+          Upstream release information: https://palemoon.org
 
           Verify the download:
           \`\`\`bash
-          sha256sum -c ${ASSET}.sha256
+          sha256sum -c ${GZ_FILE}.sha256
           \`\`\`
           EOF
           )"

@@ -1,67 +1,73 @@
 <h1 align="center">
-  <img align="top" width="44" src="https://raw.githubusercontent.com/TerminusDeus/dezor-linux-release/refs/heads/main/assets/logo44.png">
-  <span>Dezor Linux Releases</span>
+  <img align="top" width="44" src="https://raw.githubusercontent.com/TerminusDeus/pale-moon-linux-release/refs/heads/main/assets/logo44.png">
+  <span>Pale Moon Linux Releases</span>
 </h1>
 
 
 <p align="center">
-  <a href="https://github.com/TerminusDeus/dezor-linux-release/releases/latest" target="_blank"><img alt="release" src="https://img.shields.io/github/v/release/TerminusDeus/dezor-linux-release?label=release&labelColor=%231e1e2e&color=%2300D4AA"></a>
+  <a href="https://github.com/TerminusDeus/pale-moon-linux-release/releases/latest" target="_blank"><img alt="release" src="https://img.shields.io/github/v/release/TerminusDeus/pale-moon-linux-release?label=release&labelColor=%231e1e2e&color=%2300D4AA"></a>
   <span> </span>
-  <a href="https://github.com/TerminusDeus/dezor-linux-release/actions/workflows/release.yml" target="_blank"><img alt="downloads" src="https://img.shields.io/github/actions/workflow/status/TerminusDeus/dezor-linux-release/release.yml?branch=main&labelColor=%231e1e2e&color=%2300D4AA"></a>
+  <a href="https://github.com/TerminusDeus/pale-moon-linux-release/actions/workflows/release.yml" target="_blank"><img alt="downloads" src="https://img.shields.io/github/actions/workflow/status/TerminusDeus/pale-moon-linux-release/release.yml?branch=main&labelColor=%231e1e2e&color=%2300D4AA"></a>
   <span> </span>
 </p>
 
 ## Overview
 
-GitHub Action to fetch the latest **Dezor** Linux `x86_64` AppImage build and create a release.
+GitHub Action to fetch the latest **Pale Moon** Linux `x86_64` GTK3 build, repackage the upstream `.tar.xz` archive as `.tar.gz`, and create a release.
 
 ## Why?
 
-Dezor on Linux:
+Pale Moon on Linux:
 - ❌ Doesn't auto-update
-- ❌ Doesn't provide a fixed versioned download URL
-- ✅ Has a direct download link for each Linux `x86_64` AppImage release
+- ❌ Ships Linux builds as `.tar.xz` instead of `.tar.gz`
+- ❌ Doesn't provide a fixed, predictable `.tar.gz` download URL
+- ✅ Has a direct download link for each Linux `x86_64` GTK3 release
 
-This makes it hard for Linux users to keep Dezor up to date, so this action solves that by:
-- Fetching the latest version from the AUR `dezor` package metadata
+This makes it awkward for Linux users to keep Pale Moon up to date, so this action solves that by:
+- Detecting the latest version from the `palemoon.org/download.php` redirect with the Homebrew `pale-moon` Cask JSON API as a fallback
 - Checking if that version already exists as a GitHub release
-- If not, validating the download endpoint, downloading the AppImage, generating a SHA256 checksum, and publishing a release
+- If not, validating the download endpoint, downloading the `.tar.xz`, converting it to `.tar.gz` without altering internal permissions or symlinks, generating a SHA256 checksum, and publishing a release
 
-Linux users can then update via GitHub releases, scripts, or AppImage managers using a consistent URL.
+Linux users can then install and update via GitHub releases, scripts, or [`eget`](https://github.com/inherelab/eget) using a consistent URL.
 
 ## Available Downloads
 
 Each release includes:
-- **x86_64 (AMD/Intel AppImage)**: `Dezor-<VERSION>-x86_64.AppImage`
-- **SHA256 checksum**: `Dezor-<VERSION>-x86_64.AppImage.sha256`
+- **x86_64 (GTK3 tarball)**: `palemoon-<VERSION>.linux-x86_64-gtk3.tar.gz` (contains the `palemoon/palemoon` binary)
+- **SHA256 checksum**: `palemoon-<VERSION>.linux-x86_64-gtk3.tar.gz.sha256`
 
-> Only Linux `x86_64` AppImage builds are published. ARM64 and ARMv7 are not supported.
+> Only the Linux `x86_64` GTK3 tarball is published. ARM64 and 32-bit builds are not supported.
+>
+> These releases are `.tar.gz` archives, **not AppImages**, so Gear Lever is not applicable.
 
-## Install with `bin`
+## Install with `eget`
 
-Install and track the latest Dezor AppImage via the [`bin`](https://github.com/marcosnils/bin) CLI:
+Install the latest Pale Moon release into `~/Applications` with the [`eget`](https://github.com/inherelab/eget) CLI:
 
 ```bash
-bin install -a https://github.com/TerminusDeus/dezor-linux-release
+# Install eget
+curl -fsSL https://raw.githubusercontent.com/inherelab/eget/master/.github/install.sh | sh
+
+# Install Pale Moon
+eget install --asset "tar.gz" --name pale-moon-browser --extract-all --to ~/Applications TerminusDeus/pale-moon-linux-release
+
+# Update Pale Moon
+eget update pale-moon-browser
 ```
-
-## Setup Auto Updates with Gear Lever
-
-To automate updates for your Dezor AppImage on Linux, use [Gear Lever](https://github.com/mijorus/gearlever). It supports update sources like GitHub releases and static URLs.
-
-- **x86_64 (AppImage)**
-  ```
-  https://github.com/TerminusDeus/dezor-linux-release/releases/download/*/Dezor-*-x86_64.AppImage
-  ```
-
-This URL will allow automatic fetching of the latest releases. For more detailed instructions, refer to the [update guide](https://mijorus.it/posts/gearlever/update-url-info/).
 
 ## Linux Runtime Notes
 
-- The AppImage is `x86_64` only.
-- AppImage support requires `libfuse2` on many distributions (e.g. `sudo apt install libfuse2`).
-- If FUSE is unavailable, run it with `--appimage-extract-and-run`.
-- If you encounter sandbox issues on some distributions, launch with `--no-sandbox`.
+- The archive is `x86_64` only and linked against GTK3.
+- Extract it and run the binary inside:
+  ```bash
+  tar -xzf palemoon-<VERSION>.linux-x86_64-gtk3.tar.gz
+  ./palemoon/palemoon
+  ```
+- Ensure GTK3 and the usual desktop libraries (e.g. `libgtk-3-0`, `libdbus-glib-1-2`) are installed on your distribution.
+- Verify the download before running:
+  ```bash
+  sha256sum -c palemoon-<VERSION>.linux-x86_64-gtk3.tar.gz.sha256
+  ```
 
 ## 📅 Release Status
 - **⏳ Last Released On**: 2026-12-28 09:23:12 UTC
