@@ -315,14 +315,35 @@ jobs:
           echo -e "- **🔄 Last Run**: ${{ env.last_run }}" >> README.md
 
       - name: Commit and push README update
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
 
-          if git diff --quiet; then
-            echo "README unchanged, skipping commit."
-          else
+          if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+
+            if git diff --quiet; then
+              echo "README unchanged, skipping commit."
+              exit 0
+            fi
+
             git add README.md
             git commit -m "📝 Update timestamps in README [workflow]"
             git push
+            exit 0
           fi
+
+          # Container checkouts may not retain .git metadata; update the file
+          # through the GitHub API instead of relying on a local repository.
+          echo "Git metadata unavailable; updating README via GitHub API."
+          BRANCH="${BRANCH:-${GITHUB_REF_NAME:-main}}"
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/contents/README.md?ref=${BRANCH}" --jq .sha)
+          content=$(base64 -w0 README.md)
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/README.md" \
+            -f message="📝 Update timestamps in README [workflow]" \
+            -f content="$content" \
+            -f sha="$sha" \
+            -f branch="$BRANCH" >/dev/null
