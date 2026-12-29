@@ -108,7 +108,8 @@ jobs:
             dbus \
             libice \
             libsm \
-            libx11-xcb \
+            libx11 \
+            libxcb \
             libxcomposite \
             libxcursor \
             libxdamage \
