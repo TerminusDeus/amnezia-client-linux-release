@@ -185,13 +185,15 @@ jobs:
           export DESKTOP="$PWD/palemoon.desktop"
           export MAIN_BIN=palemoon
 
+          # Only deploy the GTK3 runtime. The bundled gtk2/libmozgtk.so is an
+          # optional legacy plugin that requires GTK2, which is not available
+          # in the Arch build environment and is not needed for GTK3 builds.
           LD_LIBRARY_PATH=/opt/palemoon ./quick-sharun \
             /opt/palemoon/palemoon \
             /opt/palemoon/palemoon-bin \
             /opt/palemoon/plugin-container \
             /opt/palemoon/updater \
-            /opt/palemoon/*.so \
-            /opt/palemoon/gtk2/libmozgtk.so
+            /opt/palemoon/*.so
 
           # Verify the runtime-critical sibling libraries and resources are
           # present both next to Palemoon (dlopen lookup) and in AppDir/lib.
