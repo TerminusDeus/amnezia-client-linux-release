@@ -8,15 +8,26 @@ on:
 jobs:
   check-and-release:
     runs-on: ubuntu-latest
+    container: ghcr.io/pkgforge-dev/archlinux:latest
     permissions:
       contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Install version check tools
+        run: |
+          pacman -Syu --needed --noconfirm \
+            curl \
+            gawk \
+            github-cli \
+            jq
+
       - name: Resolve latest Pale Moon version
         id: version
         run: |
+          set -euo pipefail
+
           REDIRECT_URL="https://www.palemoon.org/download.php?mirror=us&bits=64&type=linuxgtk3"
           EFFECTIVE_URL=$(curl -fsIL -o /dev/null -w '%{url_effective}' "$REDIRECT_URL" || true)
           REDIRECT_VERSION=$(echo "$EFFECTIVE_URL" | grep -oE 'palemoon-[0-9]+(\.[0-9]+)+' | head -n 1 | sed 's/^palemoon-//' || true)
@@ -35,8 +46,10 @@ jobs:
             DL="https://rm-us.palemoon.org/release/${EXPECTED_FILE}"
           fi
 
-          echo "version=${LATEST_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "dl=${DL}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${LATEST_VERSION}"
+            echo "dl=${DL}"
+          } >> "$GITHUB_OUTPUT"
           echo "Detected Pale Moon version: ${LATEST_VERSION}"
           echo "Download URL: ${DL}"
 
@@ -48,7 +61,7 @@ jobs:
         run: |
           if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "Release v${VERSION} already exists. Skipping."
+            echo "Release v${VERSION} already exists. Skipping download and build."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
@@ -59,6 +72,8 @@ jobs:
         env:
           DL: ${{ steps.version.outputs.dl }}
         run: |
+          set -euo pipefail
+
           http_code=$(curl -fsIL -o /dev/null -w '%{http_code}' "$DL")
           content_type=$(curl -fsIL "$DL" | gawk -v IGNORECASE=1 '/^content-type:/ {sub("\r$", "", $2); print tolower($2)}' | tail -n1)
           dl_size=$(curl -fsIL "$DL" | gawk -v IGNORECASE=1 '/^Content-Length/ {sub("\r$", "", $2); print $2}' | tail -n1 | numfmt --to=iec | sed 's/^0*//')
@@ -74,50 +89,204 @@ jobs:
               ;;
           esac
 
-          echo "dl_size=${dl_size}" >> "$GITHUB_OUTPUT"
+          {
+            echo "dl_size=${dl_size}"
+          } >> "$GITHUB_OUTPUT"
           echo "HTTP ${http_code}, Content-Type: ${content_type}, Size: ${dl_size}"
 
-      - name: Download and convert .tar.xz to .tar.gz
+      - name: Set up AnyLinux packaging environment
+        if: steps.check-release.outputs.exists == 'false'
+        uses: pkgforge-dev/anylinux-setup-action@v7
+
+      - name: Install Pale Moon build dependencies
+        if: steps.check-release.outputs.exists == 'false'
+        run: |
+          set -euo pipefail
+
+          pacman -Syu --needed --noconfirm \
+            alsa-lib \
+            dbus \
+            libice \
+            libsm \
+            libx11-xcb \
+            libxcomposite \
+            libxcursor \
+            libxdamage \
+            libxext \
+            libxfixes \
+            libxi \
+            libxinerama \
+            libxkbcommon \
+            libxkbcommon-x11 \
+            libxrender \
+            libxt \
+            libxtst
+
+          # Install debloated runtime packages last (gtk3-mini, glycin-mini,
+          # mesa-nano, etc.) so quick-sharun does not bundle libgallium+LLVM.
+          get-debloated-pkgs --add-common --prefer-nano
+
+      - name: Build Pale Moon AnyLinux AppImage and tarball
         id: package
         if: steps.check-release.outputs.exists == 'false'
         env:
           VERSION: ${{ steps.version.outputs.version }}
           DL: ${{ steps.version.outputs.dl }}
         run: |
-          XZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.xz"
+          set -euo pipefail
+
+          ARCHIVE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.xz"
+          curl -fL --retry 3 -o "$ARCHIVE" "$DL"
+
+          rm -rf ./palemoon /opt/palemoon ./AppDir ./dist
+          tar -xJf "$ARCHIVE"
+          test -x ./palemoon/palemoon
+
+          # Stage the complete Pale Moon tree in both /opt/palemoon (for
+          # dependency deployment) and AppDir/bin (so Palemoon's dlopen()
+          # finds libxul.so, sibling .so files, and browser resources next to
+          # the executable at runtime).
+          mkdir -p /opt/palemoon
+          cp -a ./palemoon/. /opt/palemoon/
+          mkdir -p AppDir/bin
+          cp -a ./palemoon/. AppDir/bin/
+
+          if [ -f ./palemoon/browser/chrome/icons/default/default128.png ]; then
+            cp ./palemoon/browser/chrome/icons/default/default128.png ./palemoon.png
+          else
+            cp ./assets/logo44.png ./palemoon.png
+          fi
+
+          cat > palemoon.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Pale Moon
+          Comment=Browse the Web
+          Exec=palemoon %u
+          Icon=palemoon
+          Type=Application
+          Categories=Network;WebBrowser;
+          Terminal=false
+          StartupWMClass=PaleMoon
+          MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+          EOF
+
+          curl -fsSL \
+            "https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/main/useful-tools/quick-sharun.sh" \
+            -o ./quick-sharun
+          chmod +x ./quick-sharun
+
+          export APPDIR="$PWD/AppDir"
+          export DEPLOY_OPENGL=1
+          export DEPLOY_PULSE=1
+          export OUTPATH="$PWD/dist"
+          export OUTNAME="PaleMoon-${VERSION}-x86_64.AppImage"
+          export ICON="$PWD/palemoon.png"
+          export DESKTOP="$PWD/palemoon.desktop"
+          export MAIN_BIN=palemoon
+
+          LD_LIBRARY_PATH=/opt/palemoon ./quick-sharun \
+            /opt/palemoon/palemoon \
+            /opt/palemoon/palemoon-bin \
+            /opt/palemoon/plugin-container \
+            /opt/palemoon/updater \
+            /opt/palemoon/*.so \
+            /opt/palemoon/gtk2/libmozgtk.so
+
+          # Verify the runtime-critical sibling libraries and resources are
+          # present both next to Palemoon (dlopen lookup) and in AppDir/lib.
+          for lib in ./palemoon/*.so; do
+            name="${lib##*/}"
+            test -f "AppDir/bin/${name}" || {
+              echo "Missing AppDir/bin/${name}" >&2
+              exit 1
+            }
+            find AppDir/lib -name "${name}" -print -quit | grep -q . || {
+              echo "Missing ${name} in AppDir/lib" >&2
+              exit 1
+            }
+          done
+
+          for required in libxul.so liblgpllibs.so libmozsqlite3.so libmozgtk.so palemoon.res; do
+            test -f "AppDir/bin/${required}" || {
+              echo "Missing AppDir/bin/${required}" >&2
+              exit 1
+            }
+          done
+
+          if find ./palemoon -name 'omni.ja' -print -quit | grep -q .; then
+            find AppDir -name 'omni.ja' -print -quit | grep -q . || {
+              echo "Missing omni.ja in AppDir" >&2
+              exit 1
+            }
+          fi
+
+          # Avoid embedding guessed zsync update info for a .zsync asset this
+          # release does not publish; Gear Lever uses the wildcard URL instead.
+          env -u GITHUB_REPOSITORY ./quick-sharun --make-appimage
+
+          APPIMAGE="dist/PaleMoon-${VERSION}-x86_64.AppImage"
+          test -f "$APPIMAGE"
+          chmod +x "$APPIMAGE"
+
+          APPIMAGE_EXTRACT_AND_RUN=1 \
+          APPIMAGE_TARGET_DIR="$PWD/_test-app" \
+            ./quick-sharun --simple-test "$APPIMAGE"
+          rm -rf ./_test-app
+
+          (cd dist && sha256sum "PaleMoon-${VERSION}-x86_64.AppImage" > "PaleMoon-${VERSION}-x86_64.AppImage.sha256")
+
           GZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.gz"
-          curl -fL --retry 3 -o "$XZ_FILE" "$DL"
-          xz -dc "$XZ_FILE" | gzip -9 > "$GZ_FILE"
-          gzip -t "$GZ_FILE"
-          sha256sum "$GZ_FILE" > "${GZ_FILE}.sha256"
-          GZ_SIZE=$(numfmt --to=iec "$(stat -c%s "$GZ_FILE")")
-          echo "gz_size=${GZ_SIZE}" >> "$GITHUB_OUTPUT"
-          cat "${GZ_FILE}.sha256"
+          xz -dc "$ARCHIVE" | gzip -9 > "dist/${GZ_FILE}"
+          gzip -t "dist/${GZ_FILE}"
+          (cd dist && sha256sum "$GZ_FILE" > "${GZ_FILE}.sha256")
+
+          APPIMAGE_SIZE=$(numfmt --to=iec "$(stat -c%s "$APPIMAGE")")
+          GZ_SIZE=$(numfmt --to=iec "$(stat -c%s "dist/${GZ_FILE}")")
+          {
+            echo "appimage_size=${APPIMAGE_SIZE}"
+            echo "gz_size=${GZ_SIZE}"
+          } >> "$GITHUB_OUTPUT"
+          cat "dist/PaleMoon-${VERSION}-x86_64.AppImage.sha256"
+          cat "dist/${GZ_FILE}.sha256"
 
       - name: Create GitHub Release
         if: steps.check-release.outputs.exists == 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
+          APPIMAGE_SIZE: ${{ steps.package.outputs.appimage_size }}
           GZ_SIZE: ${{ steps.package.outputs.gz_size }}
         run: |
+          ASSET="PaleMoon-${VERSION}-x86_64.AppImage"
           GZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.gz"
-          gh release create "v${VERSION}" "$GZ_FILE" "${GZ_FILE}.sha256" \
+          gh release create "v${VERSION}" \
+            "dist/${ASSET}" \
+            "dist/${ASSET}.sha256" \
+            "dist/${GZ_FILE}" \
+            "dist/${GZ_FILE}.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Pale Moon ${VERSION}" \
             --notes "$(cat <<EOF
-          Automated release of Pale Moon ${VERSION} for Linux (x86_64, GTK3).
+          Automated release of Pale Moon ${VERSION} for Linux (x86_64, GTK3) as an AnyLinux AppImage and converted GTK3 tarball.
 
           ## Downloads
-          - \`${GZ_FILE}\` (${GZ_SIZE})
-          - \`${GZ_FILE}.sha256\`
+          - **AnyLinux AppImage**: \`${ASSET}\` (${APPIMAGE_SIZE})
+          - **AppImage checksum**: \`${ASSET}.sha256\`
+          - **Converted GTK3 tarball**: \`${GZ_FILE}\` (${GZ_SIZE})
+          - **Tarball checksum**: \`${GZ_FILE}.sha256\`
+
+          The AppImage is built with [quick-sharun](https://github.com/pkgforge-dev/Anylinux-AppImages) and the zero-dependency uruntime runtime. The tarball is the upstream \`.tar.xz\` archive repacked as \`.tar.gz\`.
 
           Upstream release information: https://palemoon.org
 
-          Verify the download:
+          Verify the downloads:
           \`\`\`bash
+          sha256sum -c ${ASSET}.sha256
           sha256sum -c ${GZ_FILE}.sha256
           \`\`\`
+
+          Configure Gear Lever updates with:
+          \`https://github.com/${GITHUB_REPOSITORY}/releases/download/*/PaleMoon-*-x86_64.AppImage\`
           EOF
           )"
 
