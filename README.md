@@ -1,13 +1,13 @@
 <h1 align="center">
-  <img align="top" width="44" src="https://raw.githubusercontent.com/TerminusDeus/palemoon-linux-release/refs/heads/main/assets/logo44.png">
+  <img align="top" width="44" src="https://raw.githubusercontent.com/TerminusDeus/pale-moon-linux-release/refs/heads/main/assets/logo44.png">
   <span>Pale Moon AnyLinux AppImage</span>
 </h1>
 
 
 <p align="center">
-  <a href="https://github.com/TerminusDeus/palemoon-linux-release/releases/latest" target="_blank"><img alt="release" src="https://img.shields.io/github/v/release/TerminusDeus/palemoon-linux-release?label=release&labelColor=%231e1e2e&color=%2300D4AA"></a>
+  <a href="https://github.com/TerminusDeus/pale-moon-linux-release/releases/latest" target="_blank"><img alt="release" src="https://img.shields.io/github/v/release/TerminusDeus/pale-moon-linux-release?label=release&labelColor=%231e1e2e&color=%2300D4AA"></a>
   <span> </span>
-  <a href="https://github.com/TerminusDeus/palemoon-linux-release/actions/workflows/release.yml" target="_blank"><img alt="build" src="https://img.shields.io/github/actions/workflow/status/TerminusDeus/palemoon-linux-release/release.yml?branch=main&labelColor=%231e1e2e&color=%2300D4AA"></a>
+  <a href="https://github.com/TerminusDeus/pale-moon-linux-release/actions/workflows/release.yml" target="_blank"><img alt="build" src="https://img.shields.io/github/actions/workflow/status/TerminusDeus/pale-moon-linux-release/release.yml?branch=main&labelColor=%231e1e2e&color=%2300D4AA"></a>
   <span> </span>
   <a href="https://pkgforge-dev.github.io/Anylinux-AppImages/" target="_blank"><img alt="AnyLinux" src="https://img.shields.io/badge/AnyLinux-compatible-green?logo=linux&logoColor=white"></a>
 </p>
@@ -60,7 +60,7 @@ Install the latest Pale Moon AppImage using [`bin`](https://github.com/marcosnil
 curl -fsSL https://marcosnils.github.io/bin/install.sh | sh
 
 # Install Pale Moon
-bin install -a https://github.com/TerminusDeus/palemoon-linux-release
+bin install -a https://github.com/TerminusDeus/pale-moon-linux-release
 
 # Update Pale Moon
 bin update palemoon.appimage
@@ -71,14 +71,14 @@ bin update palemoon.appimage
 Add the AppImage in [Gear Lever](https://github.com/mijorus/gearlever) and configure the wildcard update URL:
 
 ```text
-https://github.com/TerminusDeus/palemoon-linux-release/releases/download/*/PaleMoon-*-x86_64.AppImage
+https://github.com/TerminusDeus/pale-moon-linux-release/releases/download/*/PaleMoon-*-x86_64.AppImage
 ```
 
 Gear Lever will resolve the wildcard against the latest GitHub release and offer updates automatically.
 
 ### Manual install
 
-Download the latest AppImage from the [releases page](https://github.com/TerminusDeus/palemoon-linux-release/releases/latest), verify its checksum, make it executable, and run it:
+Download the latest AppImage from the [releases page](https://github.com/TerminusDeus/pale-moon-linux-release/releases/latest), verify its checksum, make it executable, and run it:
 
 ```bash
 chmod +x PaleMoon-<VERSION>-x86_64.AppImage
