@@ -555,7 +555,11 @@ jobs:
           test ! -e ./_svc-test/home/.local/share/portmaster
           test ! -e ./_svc-test/home/.local/share/applications/appimage.portmaster.desktop
           test ! -e ./_svc-test/home/.local/share/icons/Portmaster.png
-          rm -rf ./_svc-test
+          rm -rf ./_svc-test || {
+            find ./_svc-test -maxdepth 5 -ls >&2 || :
+            sleep 2
+            rm -rf ./_svc-test
+          }
 
       - name: Create GitHub Release
         if: steps.check-release.outputs.exists == 'false'
