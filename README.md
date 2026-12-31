@@ -104,5 +104,5 @@ chmod +x Portmaster-<VERSION>-x86_64.AppImage
 - The AppImage is `x86_64` only; ARM64 and 32-bit builds are not supported.
 
 ## 📅 Release Status
-- **⏳ Last Released On**: unknown
-- **🔄 Last Run**: 2026-12-31 03:08:44 UTC
+- **⏳ Last Released On**: 2026-12-31 03:18:43 UTC
+- **🔄 Last Run**: 2026-12-31 03:18:43 UTC
