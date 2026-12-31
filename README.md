@@ -115,7 +115,7 @@ chmod +x Portmaster-<VERSION>-x86_64.AppImage
   ./portmaster.appimage --purge
   ```
 
-  You can also use its full path, for example `/path/to/portmaster.appimage --purge`. The AppImage prompts for authorization (`pkexec`, `lxqt-sudo`, or `run0`) to remove the system files, then removes your user files. Make sure you are using the latest release, which includes the `--purge` option.
+  You can also use its full path, for example `/path/to/portmaster.appimage --purge`. The AppImage first prints a warning listing the existing system and user files that will be permanently deleted, then asks `Purge these Portmaster leftovers? [y/N]`. Nothing is removed unless you answer `y` or `yes`. After confirmation it prompts for authorization (`pkexec`, `lxqt-sudo`, or `run0`) to remove the system files, then removes your user files. Make sure you are using the latest release, which includes the `--purge` option.
 - To skip automatic service integration (for example in a container or CI), set `PORTMASTER_APPIMAGE_SKIP_INTEGRATION=1`.
 - To run the bundled core manually with sufficient privileges (for debugging), pass `portmaster-core` as the first argument (create `/var/lib/portmaster` first if needed):
 

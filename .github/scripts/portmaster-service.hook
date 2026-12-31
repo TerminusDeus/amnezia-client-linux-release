@@ -224,7 +224,69 @@ _pm_remove_user_leftovers() {
 	rmdir "$_pm_user_cache/AppImage-Cache" 2>/dev/null || :
 }
 
+_pm_purge_warn_item() {
+	if [ -e "$1" ] || [ -L "$1" ]; then
+		printf '  - %s%s\n' "$1" "$2"
+		_pm_purge_found=1
+	fi
+}
+
+_pm_confirm_purge() {
+	_pm_warn_config=${CONFIGDIR:-${XDG_CONFIG_HOME:-$HOME/.config}}
+	_pm_warn_cache=${CACHEDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
+	_pm_warn_data=${DATADIR:-${XDG_DATA_HOME:-$HOME/.local/share}}
+	_pm_purge_found=
+
+	printf '\n'
+	echo "WARNING: --purge permanently removes Portmaster files and data."
+	if [ -e "$_pm_lib_unit" ] || \
+	   [ -e /etc/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf ] || \
+	   [ -e /usr/lib/portmaster ]; then
+		echo "The AppImage-managed Portmaster system service will be stopped and disabled."
+	fi
+	echo "The following existing items will be permanently deleted:"
+	_pm_purge_warn_item "$_pm_lib_unit" " (systemd service unit)"
+	_pm_purge_warn_item /etc/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf " (systemd drop-in)"
+	_pm_purge_warn_item /usr/lib/portmaster " (service binaries and archives)"
+	_pm_purge_warn_item /var/lib/portmaster " (configuration, databases, logs, and intel data)"
+	_pm_purge_warn_item /etc/default/portmaster " (service defaults)"
+	_pm_purge_warn_item "$_pm_warn_config/io.safing.portmaster" " (user configuration)"
+	_pm_purge_warn_item "$_pm_warn_cache/portmaster" " (user cache)"
+	_pm_purge_warn_item "$_pm_warn_cache/AppImage-Cache/portmaster" " (user AppImage cache)"
+	_pm_purge_warn_item "$_pm_warn_data/io.safing.portmaster" " (user data)"
+	_pm_purge_warn_item "$_pm_warn_data/portmaster" " (user data)"
+	_pm_purge_warn_item "$_pm_warn_data/applications/appimage.portmaster.desktop" " (desktop entry)"
+	_pm_purge_warn_item "$_pm_warn_data/icons/Portmaster.png" " (application icon)"
+	if [ -z "$_pm_purge_found" ]; then
+		echo "  (none found)"
+	fi
+	echo "The AppImage file itself will not be deleted. This cannot be undone."
+	printf 'Purge these Portmaster leftovers? [y/N] '
+	if ! IFS= read -r _pm_answer; then
+		printf '\n'
+		echo "Purge cancelled."
+		return 1
+	fi
+	case "$_pm_answer" in
+		[Yy]|[Yy][Ee][Ss])
+			return 0
+			;;
+		*)
+			echo "Purge cancelled."
+			return 1
+			;;
+	esac
+}
+
 _pm_purge() {
+	if [ -f "$_pm_etc_unit" ] || \
+	   { [ -f "$_pm_lib_unit" ] && [ ! -f "$_pm_marker" ]; }; then
+		err_msg "A Portmaster system service that was not installed by this AppImage exists. Remove the distribution package or its unit before purging AppImage leftovers."
+		return 1
+	fi
+
+	_pm_confirm_purge || return $?
+
 	if [ "$(id -u)" = 0 ] || _pm_has_system_leftovers; then
 		_pm_run_service_helper purge || return $?
 	fi
