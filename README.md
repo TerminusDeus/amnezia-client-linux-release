@@ -108,6 +108,14 @@ chmod +x Portmaster-<VERSION>-x86_64.AppImage
   `--uninstall-service` removes the AppImage-managed binaries, unit file, and marker while keeping configuration and data in `/var/lib/portmaster`.
 
   `--purge` removes the AppImage-managed service plus all Portmaster leftovers: `/usr/lib/portmaster`, `/var/lib/portmaster`, the systemd unit/drop-in, `/etc/default/portmaster`, and the current user's Portmaster config, cache, data, desktop entry, and icon under `~/.config`, `~/.cache`, and `~/.local/share`. It does not delete the AppImage file itself. It can be run instead of or after `--uninstall-service`.
+
+  If your AppImage is saved as `portmaster.appimage`, run the purge command from the directory containing it as your normal user:
+
+  ```bash
+  ./portmaster.appimage --purge
+  ```
+
+  You can also use its full path, for example `/path/to/portmaster.appimage --purge`. The AppImage prompts for authorization (`pkexec`, `lxqt-sudo`, or `run0`) to remove the system files, then removes your user files. Make sure you are using the latest release, which includes the `--purge` option.
 - To skip automatic service integration (for example in a container or CI), set `PORTMASTER_APPIMAGE_SKIP_INTEGRATION=1`.
 - To run the bundled core manually with sufficient privileges (for debugging), pass `portmaster-core` as the first argument (create `/var/lib/portmaster` first if needed):
 
