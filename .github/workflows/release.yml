@@ -169,10 +169,24 @@ jobs:
 
           # Stage the service payload: everything the root service needs in
           # its stable /usr/lib/AmneziaVPN location plus the adapted unit.
+          #
+          # The daemon is a Qt 6 application with RUNPATH "$ORIGIN:$ORIGIN/../lib"
+          # and needs its Qt/ICU libraries next to it: the root service runs
+          # outside the AppImage, so the AppImage's bundled Qt is invisible to
+          # it. Stage the daemon's full Qt closure (Widgets, RemoteObjects,
+          # Core5Compat, Network, DBus, Gui, Core + ICU 73) flat in the
+          # service directory, mirroring the upstream /opt/AmneziaVPN layout
+          # where ../lib provides the same payload Qt.
           PAYLOAD_DIR="$PWD/stage/payload"
           for f in AmneziaVPN-service amneziawg-go openvpn tun2socks \
             update-resolv-conf.sh geoip.dat geosite.dat libcrypto.so.3 libssl.so.3; do
             install -m755 "./extracted/bin/$f" "$PAYLOAD_DIR/$f"
+          done
+          for f in libQt6Widgets.so.6 libQt6RemoteObjects.so.6 \
+            libQt6Core5Compat.so.6 libQt6Network.so.6 libQt6DBus.so.6 \
+            libQt6Gui.so.6 libQt6Core.so.6 \
+            libicui18n.so.73 libicuuc.so.73 libicudata.so.73; do
+            install -m644 "./extracted/lib/$f" "$PAYLOAD_DIR/$f"
           done
           install -m644 .github/scripts/AmneziaVPN.service "$PAYLOAD_DIR/AmneziaVPN.service"
           grep -q '^ExecStart=/usr/lib/AmneziaVPN/AmneziaVPN-service$' "$PAYLOAD_DIR/AmneziaVPN.service"
@@ -349,6 +363,14 @@ jobs:
           test -f AppDir/share/AmneziaVPN/geosite.dat
           test -f AppDir/share/AmneziaVPN/AmneziaVPN.service
           test -x AppDir/share/AmneziaVPN/AmneziaVPN-service.sh
+          # The daemon's Qt/ICU closure must be staged flat so the root
+          # service (RUNPATH "$ORIGIN:$ORIGIN/../lib") finds its libraries.
+          for f in libQt6Widgets.so.6 libQt6RemoteObjects.so.6 \
+            libQt6Core5Compat.so.6 libQt6Network.so.6 libQt6DBus.so.6 \
+            libQt6Gui.so.6 libQt6Core.so.6 \
+            libicui18n.so.73 libicuuc.so.73 libicudata.so.73; do
+            test -f "AppDir/share/AmneziaVPN/$f"
+          done
           test -f AppDir/bin/90-amneziavpn-service.hook
           test "$(cat AppDir/share/AmneziaVPN/VERSION)" = "$VERSION"
 
@@ -403,6 +425,15 @@ jobs:
           cmp ./stage/payload/AmneziaVPN-service /usr/lib/AmneziaVPN/AmneziaVPN-service
           for f in amneziawg-go openvpn tun2socks update-resolv-conf.sh geoip.dat geosite.dat; do
             test -f "/usr/lib/AmneziaVPN/$f"
+          done
+          # The daemon's Qt/ICU closure must be installed next to it so the
+          # root service (RUNPATH "$ORIGIN:$ORIGIN/../lib") can load Qt.
+          for f in libQt6Widgets.so.6 libQt6RemoteObjects.so.6 \
+            libQt6Core5Compat.so.6 libQt6Network.so.6 libQt6DBus.so.6 \
+            libQt6Gui.so.6 libQt6Core.so.6 \
+            libicui18n.so.73 libicuuc.so.73 libicudata.so.73; do
+            test -f "/usr/lib/AmneziaVPN/$f"
+            cmp "./stage/payload/$f" "/usr/lib/AmneziaVPN/$f"
           done
           test -f /usr/lib/systemd/system/AmneziaVPN.service
           grep -q '^ExecStart=/usr/lib/AmneziaVPN/AmneziaVPN-service$' /usr/lib/systemd/system/AmneziaVPN.service

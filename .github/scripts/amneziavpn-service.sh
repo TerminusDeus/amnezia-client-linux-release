@@ -20,8 +20,10 @@ bin_dir=/usr/lib/AmneziaVPN
 data_dir=/var/lib/AmneziaVPN
 
 # Files the service resolves relative to its own binary directory
-# (applicationDirPath) or that the unit references directly.
-SERVICE_FILES="AmneziaVPN-service amneziawg-go openvpn tun2socks update-resolv-conf.sh geoip.dat geosite.dat libcrypto.so.3 libssl.so.3"
+# (applicationDirPath) or that the unit references directly. The daemon
+# is a Qt 6 application (RUNPATH "$ORIGIN:$ORIGIN/../lib") that needs its
+# Qt/ICU closure next to it because it runs outside the AppImage.
+SERVICE_FILES="AmneziaVPN-service amneziawg-go openvpn tun2socks update-resolv-conf.sh geoip.dat geosite.dat libcrypto.so.3 libssl.so.3 libQt6Widgets.so.6 libQt6RemoteObjects.so.6 libQt6Core5Compat.so.6 libQt6Network.so.6 libQt6DBus.so.6 libQt6Gui.so.6 libQt6Core.so.6 libicui18n.so.73 libicuuc.so.73 libicudata.so.73"
 
 die() {
 	printf 'AmneziaVPN: %s\n' "$*" >&2

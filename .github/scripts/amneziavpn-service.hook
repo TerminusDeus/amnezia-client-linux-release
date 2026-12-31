@@ -22,8 +22,10 @@ _av_version_is_newer() {
 }
 
 # Files the service resolves relative to its own binary directory
-# (applicationDirPath) that the staged payload must carry.
-_av_service_files="AmneziaVPN-service amneziawg-go openvpn tun2socks update-resolv-conf.sh geoip.dat geosite.dat libcrypto.so.3 libssl.so.3"
+# (applicationDirPath) that the staged payload must carry. The daemon
+# is a Qt 6 application (RUNPATH "$ORIGIN:$ORIGIN/../lib") that needs
+# its Qt/ICU closure next to it because it runs outside the AppImage.
+_av_service_files="AmneziaVPN-service amneziawg-go openvpn tun2socks update-resolv-conf.sh geoip.dat geosite.dat libcrypto.so.3 libssl.so.3 libQt6Widgets.so.6 libQt6RemoteObjects.so.6 libQt6Core5Compat.so.6 libQt6Network.so.6 libQt6DBus.so.6 libQt6Gui.so.6 libQt6Core.so.6 libicui18n.so.73 libicuuc.so.73 libicudata.so.73"
 
 _av_stage_payload() {
 	_stage=$(mktemp -d "${TMPDIR:-/tmp}/amneziavpn-appimage.XXXXXX") || return 1
@@ -116,7 +118,10 @@ _av_needs_sync() {
 	if [ "$_av_marker_version" = "$_av_version" ]; then
 		[ -x /usr/lib/AmneziaVPN/AmneziaVPN-service ] || return 0
 		for _av_f in amneziawg-go openvpn tun2socks update-resolv-conf.sh \
-			geoip.dat geosite.dat libcrypto.so.3 libssl.so.3; do
+			geoip.dat geosite.dat libcrypto.so.3 libssl.so.3 \
+			libQt6Widgets.so.6 libQt6RemoteObjects.so.6 libQt6Core5Compat.so.6 \
+			libQt6Network.so.6 libQt6DBus.so.6 libQt6Gui.so.6 libQt6Core.so.6 \
+			libicui18n.so.73 libicuuc.so.73 libicudata.so.73; do
 			[ -f "/usr/lib/AmneziaVPN/$_av_f" ] || return 0
 		done
 		[ -f "$_av_unit" ] || return 0
