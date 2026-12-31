@@ -1,4 +1,4 @@
-name: Pale Moon Release
+name: Portmaster Release
 
 on:
   workflow_dispatch:
@@ -19,39 +19,34 @@ jobs:
         run: |
           pacman -Syu --needed --noconfirm \
             curl \
+            dpkg \
             gawk \
             github-cli \
+            git \
             jq
 
-      - name: Resolve latest Pale Moon version
+      - name: Resolve latest Portmaster version
         id: version
         run: |
           set -euo pipefail
 
-          REDIRECT_URL="https://www.palemoon.org/download.php?mirror=us&bits=64&type=linuxgtk3"
-          EFFECTIVE_URL=$(curl -fsIL -o /dev/null -w '%{url_effective}' "$REDIRECT_URL" || true)
-          REDIRECT_VERSION=$(echo "$EFFECTIVE_URL" | grep -oE 'palemoon-[0-9]+(\.[0-9]+)+' | head -n 1 | sed 's/^palemoon-//' || true)
-          BREW_VERSION=$(curl -fsSL "https://formulae.brew.sh/api/cask/pale-moon.json" | jq -r '.version // empty' || true)
+          LATEST_VERSION=$(curl -fsSL "https://api.github.com/repos/safing/portmaster/releases/latest" \
+            | jq -r '.tag_name // empty' \
+            | sed 's/^v//')
 
-          LATEST_VERSION="${REDIRECT_VERSION:-$BREW_VERSION}"
           if [ -z "$LATEST_VERSION" ] || [ "$LATEST_VERSION" = "null" ]; then
-            echo "Failed to resolve latest Pale Moon version" >&2
+            echo "Failed to resolve latest Portmaster version" >&2
             exit 1
           fi
 
-          EXPECTED_FILE="palemoon-${LATEST_VERSION}.linux-x86_64-gtk3.tar.xz"
-          if echo "$EFFECTIVE_URL" | grep -q "${EXPECTED_FILE}$"; then
-            DL="$EFFECTIVE_URL"
-          else
-            DL="https://rm-us.palemoon.org/release/${EXPECTED_FILE}"
-          fi
+          DEB_URL="https://updates.safing.io/latest/linux_amd64/packages/Portmaster_${LATEST_VERSION}_amd64.deb"
 
           {
             echo "version=${LATEST_VERSION}"
-            echo "dl=${DL}"
+            echo "deb_url=${DEB_URL}"
           } >> "$GITHUB_OUTPUT"
-          echo "Detected Pale Moon version: ${LATEST_VERSION}"
-          echo "Download URL: ${DL}"
+          echo "Detected Portmaster version: ${LATEST_VERSION}"
+          echo "Primary .deb URL: ${DEB_URL}"
 
       - name: Check if release already exists
         id: check-release
@@ -59,117 +54,226 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          set -euo pipefail
+
+          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+             gh release view "${VERSION}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "Release v${VERSION} already exists. Skipping download and build."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Verify download headers
+      - name: Verify .deb download endpoint
         id: verify
         if: steps.check-release.outputs.exists == 'false'
         env:
-          DL: ${{ steps.version.outputs.dl }}
+          DEB_URL: ${{ steps.version.outputs.deb_url }}
         run: |
           set -euo pipefail
 
-          http_code=$(curl -fsIL -o /dev/null -w '%{http_code}' "$DL")
-          content_type=$(curl -fsIL "$DL" | gawk -v IGNORECASE=1 '/^content-type:/ {sub("\r$", "", $2); print tolower($2)}' | tail -n1)
-          dl_size=$(curl -fsIL "$DL" | gawk -v IGNORECASE=1 '/^Content-Length/ {sub("\r$", "", $2); print $2}' | tail -n1 | numfmt --to=iec | sed 's/^0*//')
+          headers=$(curl -sIL "$DEB_URL" || true)
+          http_code=$(printf '%s\n' "$headers" | gawk 'toupper($1) ~ /^HTTP\// {code=$2} END {gsub(/\r/, "", code); print code}')
+          http_code=${http_code:-000}
+          content_type=$(printf '%s\n' "$headers" | gawk -v IGNORECASE=1 '/^content-type:/ {sub("\r$", "", $2); print tolower($2)}' | tail -n1)
+          size_bytes=$(printf '%s\n' "$headers" | gawk -v IGNORECASE=1 '/^content-length:/ {sub("\r$", "", $2); print $2}' | tail -n1)
 
-          if [ "$http_code" != "200" ]; then
-            echo "Unexpected HTTP status ${http_code} for ${DL}" >&2
-            exit 1
+          if [ "$http_code" = "200" ] && ! printf '%s' "$content_type" | grep -q '^text/html'; then
+            deb_size=$(numfmt --to=iec "${size_bytes:-0}")
+            {
+              echo "use_deb=true"
+              echo "deb_size=${deb_size}"
+            } >> "$GITHUB_OUTPUT"
+            echo "Primary .deb available: HTTP ${http_code}, Content-Type: ${content_type}, Size: ${deb_size}"
+          else
+            echo "use_deb=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Primary .deb unavailable (HTTP ${http_code}, Content-Type: ${content_type:-unknown}); falling back to AUR portmaster-bin bootstrap."
           fi
-          case "$content_type" in
-            text/html*|"")
-              echo "Unexpected Content-Type '${content_type}' for ${DL}" >&2
-              exit 1
-              ;;
-          esac
-
-          {
-            echo "dl_size=${dl_size}"
-          } >> "$GITHUB_OUTPUT"
-          echo "HTTP ${http_code}, Content-Type: ${content_type}, Size: ${dl_size}"
 
       - name: Set up AnyLinux packaging environment
         if: steps.check-release.outputs.exists == 'false'
         uses: pkgforge-dev/anylinux-setup-action@v7
 
-      - name: Install Pale Moon build dependencies
+      - name: Install Portmaster build dependencies
         if: steps.check-release.outputs.exists == 'false'
         run: |
           set -euo pipefail
 
           pacman -Syu --needed --noconfirm \
-            alsa-lib \
+            bubblewrap \
+            cairo \
             dbus \
-            libice \
-            libsm \
-            libx11 \
-            libxcb \
-            libxcomposite \
-            libxcursor \
-            libxdamage \
-            libxext \
-            libxfixes \
-            libxi \
-            libxinerama \
-            libxkbcommon \
-            libxkbcommon-x11 \
-            libxrender \
-            libxt \
-            libxtst
+            desktop-file-utils \
+            dpkg \
+            gdk-pixbuf2 \
+            glib2 \
+            gtk3 \
+            hicolor-icon-theme \
+            libayatana-appindicator \
+            libsoup3 \
+            librsvg \
+            pango \
+            webkit2gtk-4.1 \
+            xdg-dbus-proxy \
+            xdg-utils \
+            xorg-server-xvfb
 
           # Install debloated runtime packages last (gtk3-mini, glycin-mini,
           # mesa-nano, etc.) so quick-sharun does not bundle libgallium+LLVM.
           get-debloated-pkgs --add-common --prefer-nano
 
-      - name: Build Pale Moon AnyLinux AppImage and tarball
+      - name: Stage Portmaster binaries
+        id: stage
+        if: steps.check-release.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DEB_URL: ${{ steps.version.outputs.deb_url }}
+          USE_DEB: ${{ steps.verify.outputs.use_deb }}
+          DEB_SIZE: ${{ steps.verify.outputs.deb_size }}
+        run: |
+          set -euo pipefail
+
+          rm -rf ./deb-root ./aur-portmaster-bin ./aur-download ./stage ./updatemgr \
+            ./Portmaster_*.deb ./portmaster.desktop ./portmaster.png ./portmaster.svg
+          mkdir -p ./stage
+          ICON_SRC=""
+
+          if [ "$USE_DEB" = "true" ]; then
+            DEB_FILE="Portmaster_${VERSION}_amd64.deb"
+            echo "Downloading primary .deb (${DEB_SIZE:-unknown}): ${DEB_URL}"
+            curl -fL --retry 3 --retry-all-errors "$DEB_URL" -o "${DEB_FILE}"
+
+            # Inspect the package layout and verify both the UI and core binary
+            # are present before extraction.
+            dpkg-deb -c "${DEB_FILE}" | tee deb-contents.txt
+            grep -qE '[[:space:]](\./)?usr/bin/portmaster$' deb-contents.txt
+            grep -qE '[[:space:]](\./)?usr/lib/portmaster/portmaster-core$' deb-contents.txt
+
+            mkdir -p ./deb-root
+            dpkg-deb -x "${DEB_FILE}" ./deb-root
+
+            # Mimic the package postinst layout without running its systemctl calls.
+            install -d /usr/lib/portmaster
+            install -m755 ./deb-root/usr/bin/portmaster /usr/lib/portmaster/portmaster
+            install -m755 ./deb-root/usr/lib/portmaster/portmaster-core /usr/lib/portmaster/portmaster-core
+            ln -sf /usr/lib/portmaster/portmaster /usr/bin/portmaster
+
+            for f in portmaster.zip assets.zip; do
+              if [ -f "./deb-root/usr/lib/portmaster/$f" ]; then
+                install -m644 "./deb-root/usr/lib/portmaster/$f" "/usr/lib/portmaster/$f"
+              fi
+            done
+
+            if [ -f ./deb-root/usr/share/icons/hicolor/512x512/apps/portmaster.png ]; then
+              ICON_SRC=./deb-root/usr/share/icons/hicolor/512x512/apps/portmaster.png
+            elif [ -f ./deb-root/usr/share/icons/hicolor/scalable/apps/portmaster.svg ]; then
+              ICON_SRC=./deb-root/usr/share/icons/hicolor/scalable/apps/portmaster.svg
+            fi
+            if [ -f ./deb-root/usr/share/applications/Portmaster.desktop ]; then
+              cp ./deb-root/usr/share/applications/Portmaster.desktop ./stage/upstream.desktop
+            fi
+          else
+            echo "Primary .deb unavailable; bootstrapping via AUR portmaster-bin updatemgr."
+            rm -rf ./aur-portmaster-bin
+            git clone --depth 1 https://aur.archlinux.org/portmaster-bin.git ./aur-portmaster-bin
+            sed -n '1,200p' ./aur-portmaster-bin/PKGBUILD
+
+            UPDATEMGR_URL=$(grep -oE 'https://[^"[:space:]]*updatemgr[^"[:space:]]*' ./aur-portmaster-bin/PKGBUILD | head -n1 || true)
+            UPDATEMGR_URL=${UPDATEMGR_URL:-https://updates.safing.io/latest/linux_amd64/updatemgr/updatemgr}
+            curl -fL --retry 3 --retry-all-errors "$UPDATEMGR_URL" -o ./updatemgr
+            chmod +x ./updatemgr
+
+            mkdir -p ./aur-download
+            ./updatemgr download https://updates.safing.io/stable.v3.json ./aur-download
+            test -x ./aur-download/portmaster
+            test -x ./aur-download/portmaster-core
+
+            install -d /usr/lib/portmaster
+            install -m755 ./aur-download/portmaster /usr/lib/portmaster/portmaster
+            install -m755 ./aur-download/portmaster-core /usr/lib/portmaster/portmaster-core
+            ln -sf /usr/lib/portmaster/portmaster /usr/bin/portmaster
+
+            for f in portmaster.zip assets.zip; do
+              if [ -f "./aur-download/$f" ]; then
+                install -m644 "./aur-download/$f" "/usr/lib/portmaster/$f"
+              fi
+            done
+
+            for candidate in \
+              ./aur-portmaster-bin/icon-portmaster.svg \
+              ./aur-portmaster-bin/icon-portmaster-128.png \
+              ./aur-portmaster-bin/icon-portmaster-64.png; do
+              if [ -f "$candidate" ]; then
+                ICON_SRC="$candidate"
+                break
+              fi
+            done
+            if [ -f ./aur-portmaster-bin/portmaster.desktop ]; then
+              cp ./aur-portmaster-bin/portmaster.desktop ./stage/upstream.desktop
+            fi
+          fi
+
+          test -x /usr/lib/portmaster/portmaster
+          test -x /usr/lib/portmaster/portmaster-core
+
+          if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
+            ICON_SRC="$PWD/assets/logo44.png"
+          fi
+
+          case "$ICON_SRC" in
+            *.svg)
+              cp "$ICON_SRC" "$PWD/portmaster.svg"
+              ICON_FILE="$PWD/portmaster.svg"
+              ;;
+            *)
+              cp "$ICON_SRC" "$PWD/portmaster.png"
+              ICON_FILE="$PWD/portmaster.png"
+              ;;
+          esac
+
+          if [ -f ./stage/upstream.desktop ]; then
+            cp ./stage/upstream.desktop ./portmaster.desktop
+          else
+            cat > ./portmaster.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Portmaster
+          GenericName=Application Firewall
+          Comment=Privacy Suite and Firewall
+          Exec=portmaster --with-prompts --with-notifications
+          Icon=portmaster
+          StartupWMClass=portmaster
+          Terminal=false
+          Type=Application
+          Categories=System;
+          EOF
+          fi
+
+          sed -i \
+            -e 's|^Exec=.*|Exec=portmaster --with-prompts --with-notifications|' \
+            -e 's|^Icon=.*|Icon=portmaster|' \
+            ./portmaster.desktop
+
+          {
+            echo "icon_file=${ICON_FILE}"
+            echo "desktop_file=${PWD}/portmaster.desktop"
+          } >> "$GITHUB_OUTPUT"
+          echo "Staged UI binary: $(stat -c '%s bytes' /usr/lib/portmaster/portmaster)"
+          echo "Staged core binary: $(stat -c '%s bytes' /usr/lib/portmaster/portmaster-core)"
+          echo "Icon: ${ICON_FILE}"
+          cat ./portmaster.desktop
+
+      - name: Build Portmaster AnyLinux AppImage
         id: package
         if: steps.check-release.outputs.exists == 'false'
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          DL: ${{ steps.version.outputs.dl }}
+          ICON_FILE: ${{ steps.stage.outputs.icon_file }}
+          DESKTOP_FILE: ${{ steps.stage.outputs.desktop_file }}
         run: |
           set -euo pipefail
 
-          ARCHIVE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.xz"
-          curl -fL --retry 3 -o "$ARCHIVE" "$DL"
-
-          rm -rf ./palemoon /opt/palemoon ./AppDir ./dist
-          tar -xJf "$ARCHIVE"
-          test -x ./palemoon/palemoon
-
-          # Stage the complete Pale Moon tree in both /opt/palemoon (for
-          # dependency deployment) and AppDir/bin (so Palemoon's dlopen()
-          # finds libxul.so, sibling .so files, and browser resources next to
-          # the executable at runtime).
-          mkdir -p /opt/palemoon
-          cp -a ./palemoon/. /opt/palemoon/
-          mkdir -p AppDir/bin
-          cp -a ./palemoon/. AppDir/bin/
-
-          if [ -f ./palemoon/browser/chrome/icons/default/default128.png ]; then
-            cp ./palemoon/browser/chrome/icons/default/default128.png ./palemoon.png
-          else
-            cp ./assets/logo44.png ./palemoon.png
-          fi
-
-          cat > palemoon.desktop <<'EOF'
-          [Desktop Entry]
-          Name=Pale Moon
-          Comment=Browse the Web
-          Exec=palemoon %u
-          Icon=palemoon
-          Type=Application
-          Categories=Network;WebBrowser;
-          Terminal=false
-          StartupWMClass=PaleMoon
-          MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-          EOF
+          rm -rf ./AppDir ./dist ./_test-app
+          mkdir -p ./dist
 
           curl -fsSL \
             "https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/main/useful-tools/quick-sharun.sh" \
@@ -178,79 +282,43 @@ jobs:
 
           export APPDIR="$PWD/AppDir"
           export DEPLOY_OPENGL=1
-          export DEPLOY_PULSE=1
+          export DEPLOY_WEBKIT2GTK=1
           export OUTPATH="$PWD/dist"
-          export OUTNAME="PaleMoon-${VERSION}-x86_64.AppImage"
-          export ICON="$PWD/palemoon.png"
-          export DESKTOP="$PWD/palemoon.desktop"
-          export MAIN_BIN=palemoon
+          export OUTNAME="Portmaster-${VERSION}-x86_64.AppImage"
+          export ICON="$ICON_FILE"
+          export DESKTOP="$DESKTOP_FILE"
+          export MAIN_BIN=portmaster
 
-          # Only deploy the GTK3 runtime. The bundled gtk2/libmozgtk.so is an
-          # optional legacy plugin that requires GTK2, which is not available
-          # in the Arch build environment and is not needed for GTK3 builds.
-          LD_LIBRARY_PATH=/opt/palemoon ./quick-sharun \
-            /opt/palemoon/palemoon \
-            /opt/palemoon/palemoon-bin \
-            /opt/palemoon/plugin-container \
-            /opt/palemoon/updater \
-            /opt/palemoon/*.so
+          # Bundle both the Tauri/WebKitGTK UI binary and the portmaster-core
+          # service binary so quick-sharun deploys the runtime dependencies of both.
+          ./quick-sharun \
+            /usr/lib/portmaster/portmaster \
+            /usr/lib/portmaster/portmaster-core
 
-          # Verify the runtime-critical sibling libraries and resources are
-          # present both next to Palemoon (dlopen lookup) and in AppDir/lib.
-          for lib in ./palemoon/*.so; do
-            name="${lib##*/}"
-            test -f "AppDir/bin/${name}" || {
-              echo "Missing AppDir/bin/${name}" >&2
-              exit 1
-            }
-            find AppDir/lib -name "${name}" -print -quit | grep -q . || {
-              echo "Missing ${name} in AppDir/lib" >&2
-              exit 1
-            }
-          done
-
-          for required in libxul.so liblgpllibs.so libmozsqlite3.so libmozgtk.so palemoon.res; do
-            test -f "AppDir/bin/${required}" || {
-              echo "Missing AppDir/bin/${required}" >&2
-              exit 1
-            }
-          done
-
-          if find ./palemoon -name 'omni.ja' -print -quit | grep -q .; then
-            find AppDir -name 'omni.ja' -print -quit | grep -q . || {
-              echo "Missing omni.ja in AppDir" >&2
-              exit 1
-            }
-          fi
+          test -x AppDir/bin/portmaster
+          test -x AppDir/bin/portmaster-core
+          find AppDir/lib -name 'libwebkit2gtk-4.1.so*' -print -quit | grep -q .
 
           # Avoid embedding guessed zsync update info for a .zsync asset this
           # release does not publish; Gear Lever uses the wildcard URL instead.
           env -u GITHUB_REPOSITORY ./quick-sharun --make-appimage
 
-          APPIMAGE="dist/PaleMoon-${VERSION}-x86_64.AppImage"
-          test -f "$APPIMAGE"
-          chmod +x "$APPIMAGE"
+          APPIMAGE="Portmaster-${VERSION}-x86_64.AppImage"
+          test -f "dist/${APPIMAGE}"
+          mv "dist/${APPIMAGE}" "./${APPIMAGE}"
+          chmod +x "./${APPIMAGE}"
 
+          # CI has no privileged portmaster-core service or desktop session, so
+          # verify the AppImage extracts and launches without missing libraries.
           APPIMAGE_EXTRACT_AND_RUN=1 \
           APPIMAGE_TARGET_DIR="$PWD/_test-app" \
-            ./quick-sharun --simple-test "$APPIMAGE"
+            ./quick-sharun --simple-test "./${APPIMAGE}"
           rm -rf ./_test-app
 
-          (cd dist && sha256sum "PaleMoon-${VERSION}-x86_64.AppImage" > "PaleMoon-${VERSION}-x86_64.AppImage.sha256")
-
-          GZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.gz"
-          xz -dc "$ARCHIVE" | gzip -9 > "dist/${GZ_FILE}"
-          gzip -t "dist/${GZ_FILE}"
-          (cd dist && sha256sum "$GZ_FILE" > "${GZ_FILE}.sha256")
-
-          APPIMAGE_SIZE=$(numfmt --to=iec "$(stat -c%s "$APPIMAGE")")
-          GZ_SIZE=$(numfmt --to=iec "$(stat -c%s "dist/${GZ_FILE}")")
-          {
-            echo "appimage_size=${APPIMAGE_SIZE}"
-            echo "gz_size=${GZ_SIZE}"
-          } >> "$GITHUB_OUTPUT"
-          cat "dist/PaleMoon-${VERSION}-x86_64.AppImage.sha256"
-          cat "dist/${GZ_FILE}.sha256"
+          sha256sum "./${APPIMAGE}" > "./${APPIMAGE}.sha256"
+          APPIMAGE_SIZE=$(numfmt --to=iec "$(stat -c%s "./${APPIMAGE}")")
+          echo "appimage_size=${APPIMAGE_SIZE}" >> "$GITHUB_OUTPUT"
+          cat "./${APPIMAGE}.sha256"
 
       - name: Create GitHub Release
         if: steps.check-release.outputs.exists == 'false'
@@ -258,38 +326,35 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
           APPIMAGE_SIZE: ${{ steps.package.outputs.appimage_size }}
-          GZ_SIZE: ${{ steps.package.outputs.gz_size }}
         run: |
-          ASSET="PaleMoon-${VERSION}-x86_64.AppImage"
-          GZ_FILE="palemoon-${VERSION}.linux-x86_64-gtk3.tar.gz"
+          set -euo pipefail
+
+          ASSET="Portmaster-${VERSION}-x86_64.AppImage"
           gh release create "v${VERSION}" \
-            "dist/${ASSET}" \
-            "dist/${ASSET}.sha256" \
-            "dist/${GZ_FILE}" \
-            "dist/${GZ_FILE}.sha256" \
+            "${ASSET}" \
+            "${ASSET}.sha256" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Pale Moon ${VERSION}" \
+            --title "Portmaster ${VERSION}" \
             --notes "$(cat <<EOF
-          Automated release of Pale Moon ${VERSION} for Linux (x86_64, GTK3) as an AnyLinux AppImage and converted GTK3 tarball.
+          Automated release of Portmaster ${VERSION} for Linux (x86_64) as an AnyLinux AppImage.
 
           ## Downloads
           - **AnyLinux AppImage**: \`${ASSET}\` (${APPIMAGE_SIZE})
           - **AppImage checksum**: \`${ASSET}.sha256\`
-          - **Converted GTK3 tarball**: \`${GZ_FILE}\` (${GZ_SIZE})
-          - **Tarball checksum**: \`${GZ_FILE}.sha256\`
 
-          The AppImage is built with [quick-sharun](https://github.com/pkgforge-dev/Anylinux-AppImages) and the zero-dependency uruntime runtime. The tarball is the upstream \`.tar.xz\` archive repacked as \`.tar.gz\`.
+          The AppImage bundles the WebKitGTK UI (\`portmaster\`), the service daemon (\`portmaster-core\`), and the WebKitGTK/GTK runtime libraries. It is built with [quick-sharun](https://github.com/pkgforge-dev/Anylinux-AppImages) and the zero-dependency uruntime runtime.
 
-          Upstream release information: https://palemoon.org
+          > \`portmaster-core\` requires root / \`CAP_NET_ADMIN\` (plus nfqueue/eBPF support) to enforce firewall rules. The AppImage launches the UI by default; the bundled core can be started from the same AppImage by passing \`portmaster-core\` as the first argument with sufficient privileges.
 
-          Verify the downloads:
+          Upstream release information: https://github.com/safing/portmaster/releases/tag/v${VERSION}
+
+          Verify the download:
           \`\`\`bash
           sha256sum -c ${ASSET}.sha256
-          sha256sum -c ${GZ_FILE}.sha256
           \`\`\`
 
           Configure Gear Lever updates with:
-          \`https://github.com/${GITHUB_REPOSITORY}/releases/download/*/PaleMoon-*-x86_64.AppImage\`
+          \`https://github.com/${GITHUB_REPOSITORY}/releases/download/*/Portmaster-*-x86_64.AppImage\`
           EOF
           )"
 
