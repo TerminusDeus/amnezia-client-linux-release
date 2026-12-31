@@ -27,10 +27,15 @@ jobs:
 
       - name: Resolve latest Portmaster version
         id: version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
-          LATEST_VERSION=$(curl -fsSL "https://api.github.com/repos/safing/portmaster/releases/latest" \
+          LATEST_VERSION=$(curl -fsSL \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/safing/portmaster/releases/latest" \
             | jq -r '.tag_name // empty' \
             | sed 's/^v//')
 
