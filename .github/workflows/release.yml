@@ -133,10 +133,35 @@ jobs:
         run: |
           set -euo pipefail
 
-          rm -rf ./deb-root ./aur-portmaster-bin ./aur-download ./stage ./updatemgr \
-            ./Portmaster_*.deb ./portmaster.desktop ./portmaster.png ./portmaster.svg
-          mkdir -p ./stage
+          rm -rf ./deb-root ./aur-portmaster-bin ./aur-download ./aur-intel \
+            ./stage ./updatemgr ./Portmaster_*.deb ./portmaster.desktop \
+            ./portmaster.png ./portmaster.svg
+          mkdir -p ./stage/payload/intel
           ICON_SRC=""
+          PAYLOAD_DIR="$PWD/stage/payload"
+          UNIT_FALLBACK="$PWD/.github/scripts/portmaster.service"
+          UPDATEMGR_URL="https://updates.safing.io/latest/linux_amd64/updatemgr/updatemgr"
+
+          stage_payload() {
+            core_src=$1
+            zip_dir=$2
+            unit_src=$3
+            intel_src=$4
+
+            install -m755 "$core_src" "$PAYLOAD_DIR/portmaster-core"
+            for f in portmaster.zip assets.zip; do
+              test -f "$zip_dir/$f"
+              install -m644 "$zip_dir/$f" "$PAYLOAD_DIR/$f"
+            done
+            if [ -n "$unit_src" ] && [ -f "$unit_src" ]; then
+              install -m644 "$unit_src" "$PAYLOAD_DIR/portmaster.service"
+            else
+              install -m644 "$UNIT_FALLBACK" "$PAYLOAD_DIR/portmaster.service"
+            fi
+            test -d "$intel_src"
+            cp -a "$intel_src/." "$PAYLOAD_DIR/intel/"
+            chmod -R u+rwX,go+rX "$PAYLOAD_DIR/intel"
+          }
 
           if [ "$USE_DEB" = "true" ]; then
             DEB_FILE="Portmaster_${VERSION}_amd64.deb"
@@ -148,6 +173,9 @@ jobs:
             dpkg-deb -c "${DEB_FILE}" | tee deb-contents.txt
             grep -qE '[[:space:]](\./)?usr/bin/portmaster$' deb-contents.txt
             grep -qE '[[:space:]](\./)?usr/lib/portmaster/portmaster-core$' deb-contents.txt
+            grep -qE '[[:space:]](\./)?usr/lib/portmaster/portmaster\.zip$' deb-contents.txt
+            grep -qE '[[:space:]](\./)?usr/lib/portmaster/assets\.zip$' deb-contents.txt
+            grep -qE '[[:space:]](\./)?var/lib/portmaster/intel/index\.json$' deb-contents.txt
 
             mkdir -p ./deb-root
             dpkg-deb -x "${DEB_FILE}" ./deb-root
@@ -159,10 +187,14 @@ jobs:
             ln -sf /usr/lib/portmaster/portmaster /usr/bin/portmaster
 
             for f in portmaster.zip assets.zip; do
-              if [ -f "./deb-root/usr/lib/portmaster/$f" ]; then
-                install -m644 "./deb-root/usr/lib/portmaster/$f" "/usr/lib/portmaster/$f"
-              fi
+              install -m644 "./deb-root/usr/lib/portmaster/$f" "/usr/lib/portmaster/$f"
             done
+
+            stage_payload \
+              ./deb-root/usr/lib/portmaster/portmaster-core \
+              ./deb-root/usr/lib/portmaster \
+              ./deb-root/usr/lib/systemd/system/portmaster.service \
+              ./deb-root/var/lib/portmaster/intel
 
             if [ -f ./deb-root/usr/share/icons/hicolor/512x512/apps/portmaster.png ]; then
               ICON_SRC=./deb-root/usr/share/icons/hicolor/512x512/apps/portmaster.png
@@ -183,10 +215,14 @@ jobs:
             curl -fL --retry 3 --retry-all-errors "$UPDATEMGR_URL" -o ./updatemgr
             chmod +x ./updatemgr
 
-            mkdir -p ./aur-download
+            mkdir -p ./aur-download ./aur-intel
             ./updatemgr download https://updates.safing.io/stable.v3.json ./aur-download
+            ./updatemgr download https://updates.safing.io/intel.v3.json ./aur-intel
             test -x ./aur-download/portmaster
             test -x ./aur-download/portmaster-core
+            test -f ./aur-download/portmaster.zip
+            test -f ./aur-download/assets.zip
+            test -f ./aur-intel/index.json
 
             install -d /usr/lib/portmaster
             install -m755 ./aur-download/portmaster /usr/lib/portmaster/portmaster
@@ -194,10 +230,14 @@ jobs:
             ln -sf /usr/lib/portmaster/portmaster /usr/bin/portmaster
 
             for f in portmaster.zip assets.zip; do
-              if [ -f "./aur-download/$f" ]; then
-                install -m644 "./aur-download/$f" "/usr/lib/portmaster/$f"
-              fi
+              install -m644 "./aur-download/$f" "/usr/lib/portmaster/$f"
             done
+
+            stage_payload \
+              ./aur-download/portmaster-core \
+              ./aur-download \
+              "" \
+              ./aur-intel
 
             for candidate in \
               ./aur-portmaster-bin/icon-portmaster.svg \
@@ -215,6 +255,16 @@ jobs:
 
           test -x /usr/lib/portmaster/portmaster
           test -x /usr/lib/portmaster/portmaster-core
+
+          for f in portmaster-core portmaster.zip assets.zip portmaster.service; do
+            test -s "$PAYLOAD_DIR/$f"
+          done
+          for f in index.json base.dsdl geoipv4.mmdb geoipv6.mmdb index.dsd \
+            intermediate.dsdl urgent.dsdl main-intel.yaml notifications.yaml news.yaml; do
+            test -s "$PAYLOAD_DIR/intel/$f"
+          done
+          grep -q '^ExecStart=/usr/lib/portmaster/portmaster-core ' "$PAYLOAD_DIR/portmaster.service"
+          grep -q '^ReadWritePaths=/usr/lib/portmaster$' "$PAYLOAD_DIR/portmaster.service"
 
           if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
             ICON_SRC="$PWD/assets/logo44.png"
@@ -259,6 +309,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Staged UI binary: $(stat -c '%s bytes' /usr/lib/portmaster/portmaster)"
           echo "Staged core binary: $(stat -c '%s bytes' /usr/lib/portmaster/portmaster-core)"
+          echo "Staged UI archives: $(stat -c '%s bytes' "$PAYLOAD_DIR/portmaster.zip") + $(stat -c '%s bytes' "$PAYLOAD_DIR/assets.zip")"
+          echo "Staged initial intel files: $(find "$PAYLOAD_DIR/intel" -maxdepth 1 -type f | wc -l)"
           echo "Icon: ${ICON_FILE}"
           cat ./portmaster.desktop
 
@@ -274,6 +326,7 @@ jobs:
 
           rm -rf ./AppDir ./dist ./_test-app
           mkdir -p ./dist
+          PAYLOAD_DIR="$PWD/stage/payload"
 
           curl -fsSL \
             "https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/main/useful-tools/quick-sharun.sh" \
@@ -295,8 +348,34 @@ jobs:
             /usr/lib/portmaster/portmaster \
             /usr/lib/portmaster/portmaster-core
 
+          # Bundle the files the privileged core needs in its stable
+          # /usr/lib/portmaster and /var/lib/portmaster locations, plus the
+          # AppRun hook and helper that install them as portmaster.service.
+          # The core cannot serve the Angular UI without portmaster.zip and
+          # assets.zip in its binary directory.
+          install -d -m755 AppDir/share/portmaster/intel
+          install -m644 "$PAYLOAD_DIR/portmaster.zip" AppDir/share/portmaster/portmaster.zip
+          install -m644 "$PAYLOAD_DIR/assets.zip" AppDir/share/portmaster/assets.zip
+          install -m644 "$PAYLOAD_DIR/portmaster.service" AppDir/share/portmaster/portmaster.service
+          cp -a "$PAYLOAD_DIR/intel/." AppDir/share/portmaster/intel/
+          chmod -R u+rwX,go+rX AppDir/share/portmaster/intel
+          install -m755 .github/scripts/portmaster-service.sh AppDir/share/portmaster/portmaster-service.sh
+          install -m644 .github/scripts/portmaster-service.hook AppDir/bin/90-portmaster-service.hook
+          printf '%s\n' "$VERSION" > AppDir/share/portmaster/VERSION
+          chmod 644 AppDir/share/portmaster/VERSION
+
           test -x AppDir/bin/portmaster
           test -x AppDir/bin/portmaster-core
+          test -f AppDir/share/portmaster/portmaster.zip
+          test -f AppDir/share/portmaster/assets.zip
+          test -f AppDir/share/portmaster/portmaster.service
+          for f in index.json base.dsdl geoipv4.mmdb geoipv6.mmdb index.dsd \
+            intermediate.dsdl urgent.dsdl main-intel.yaml notifications.yaml news.yaml; do
+            test -f "AppDir/share/portmaster/intel/$f"
+          done
+          test -x AppDir/share/portmaster/portmaster-service.sh
+          test -f AppDir/bin/90-portmaster-service.hook
+          test "$(cat AppDir/share/portmaster/VERSION)" = "$VERSION"
           find AppDir/lib -name 'libwebkit2gtk-4.1.so*' -print -quit | grep -q .
 
           # Avoid embedding guessed zsync update info for a .zsync asset this
@@ -308,8 +387,17 @@ jobs:
           mv "dist/${APPIMAGE}" "./${APPIMAGE}"
           chmod +x "./${APPIMAGE}"
 
+          # Verify bundled executables are reachable through the AppImage
+          # dispatcher before running the GUI smoke test.
+          APPIMAGE_EXTRACT_AND_RUN=1 \
+          APPIMAGE_TARGET_DIR="$PWD/_test-app" \
+            "./${APPIMAGE}" portmaster-core version
+          rm -rf ./_test-app
+
           # CI has no privileged portmaster-core service or desktop session, so
           # verify the AppImage extracts and launches without missing libraries.
+          # Skip service integration here; the next step exercises the installer.
+          PORTMASTER_APPIMAGE_SKIP_INTEGRATION=1 \
           APPIMAGE_EXTRACT_AND_RUN=1 \
           APPIMAGE_TARGET_DIR="$PWD/_test-app" \
             ./quick-sharun --simple-test "./${APPIMAGE}"
@@ -319,6 +407,65 @@ jobs:
           APPIMAGE_SIZE=$(numfmt --to=iec "$(stat -c%s "./${APPIMAGE}")")
           echo "appimage_size=${APPIMAGE_SIZE}" >> "$GITHUB_OUTPUT"
           cat "./${APPIMAGE}.sha256"
+
+      - name: Smoke-test bundled service installer
+        if: steps.check-release.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          APPIMAGE="Portmaster-${VERSION}-x86_64.AppImage"
+          rm -rf ./_svc-test
+          mkdir -p ./_svc-test/bin /run/systemd/system
+          cat > ./_svc-test/bin/systemctl <<'EOF'
+          #!/bin/sh
+          printf '%s\n' "$*" >> "${SYSTEMCTL_LOG:?}"
+          exit 0
+          EOF
+          chmod +x ./_svc-test/bin/systemctl
+
+          export PATH="$PWD/_svc-test/bin:$PATH"
+          export SYSTEMCTL_LOG="$PWD/_svc-test/systemctl.log"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+
+          # Exercise the packaged AppRun hook and helper through the AppImage.
+          APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-install" "./${APPIMAGE}" --install-service
+          test -x /usr/lib/portmaster/portmaster-core
+          test -f /usr/lib/portmaster/portmaster.zip
+          test -f /usr/lib/portmaster/assets.zip
+          test -f /usr/lib/systemd/system/portmaster.service
+          test -f /var/lib/portmaster/intel/index.json
+          test "$(cat /var/lib/portmaster/.portmaster-appimage-version)" = "$VERSION"
+          grep -qx 'stop portmaster.service' "$SYSTEMCTL_LOG"
+          grep -qx 'daemon-reload' "$SYSTEMCTL_LOG"
+          grep -qx 'enable portmaster.service' "$SYSTEMCTL_LOG"
+          grep -qx 'restart portmaster.service' "$SYSTEMCTL_LOG"
+
+          APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-status" "./${APPIMAGE}" --service-status | tee ./_svc-test/status.txt
+          grep -q "AppImage-managed Portmaster service marker: ${VERSION}" ./_svc-test/status.txt
+          grep -q "Installed portmaster-core version: ${VERSION}" ./_svc-test/status.txt
+          grep -q "Systemd unit: /usr/lib/systemd/system/portmaster.service" ./_svc-test/status.txt
+
+          # Existing distribution-managed units must not be overwritten.
+          install -Dm644 .github/scripts/portmaster.service /usr/lib/systemd/system/portmaster.service
+          rm -f /var/lib/portmaster/.portmaster-appimage-version
+          if APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-foreign" "./${APPIMAGE}" --install-service 2>./_svc-test/foreign.err; then
+            echo "Expected --install-service to refuse an existing distribution unit" >&2
+            exit 1
+          fi
+          grep -q "not installed by this AppImage" ./_svc-test/foreign.err
+          test ! -f /var/lib/portmaster/.portmaster-appimage-version
+
+          # Restore the AppImage marker so the managed uninstall path is tested.
+          printf '%s\n' "$VERSION" > /var/lib/portmaster/.portmaster-appimage-version
+          APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-uninstall" "./${APPIMAGE}" --uninstall-service
+          test ! -e /usr/lib/systemd/system/portmaster.service
+          test ! -e /usr/lib/portmaster
+          test ! -e /var/lib/portmaster/.portmaster-appimage-version
+          test -f /var/lib/portmaster/intel/index.json
+          grep -qx 'disable --now portmaster.service' "$SYSTEMCTL_LOG"
+          rm -rf ./_svc-test
 
       - name: Create GitHub Release
         if: steps.check-release.outputs.exists == 'false'
@@ -342,9 +489,11 @@ jobs:
           - **AnyLinux AppImage**: \`${ASSET}\` (${APPIMAGE_SIZE})
           - **AppImage checksum**: \`${ASSET}.sha256\`
 
-          The AppImage bundles the WebKitGTK UI (\`portmaster\`), the service daemon (\`portmaster-core\`), and the WebKitGTK/GTK runtime libraries. It is built with [quick-sharun](https://github.com/pkgforge-dev/Anylinux-AppImages) and the zero-dependency uruntime runtime.
+          The AppImage bundles the WebKitGTK UI (\`portmaster\`), the service daemon (\`portmaster-core\`), the UI archives (\`portmaster.zip\`/\`assets.zip\`), initial intel data, the upstream \`portmaster.service\` unit, and the WebKitGTK/GTK runtime libraries. It is built with [quick-sharun](https://github.com/pkgforge-dev/Anylinux-AppImages) and the zero-dependency uruntime runtime.
 
-          > \`portmaster-core\` requires root / \`CAP_NET_ADMIN\` (plus nfqueue/eBPF support) to enforce firewall rules. The AppImage launches the UI by default; the bundled core can be started from the same AppImage by passing \`portmaster-core\` as the first argument with sufficient privileges.
+          On the first UI launch, the AppImage installs and enables \`portmaster.service\` using \`pkexec\`/\`lxqt-sudo\`/\`run0\` for authorization, then starts the UI. Existing distribution-managed Portmaster installations are left untouched, and newer core self-updates are not downgraded.
+
+          > \`portmaster-core\` requires root / \`CAP_NET_ADMIN\` (plus nfqueue/eBPF support) to enforce firewall rules. The AppImage launches the UI by default. Use \`--install-service\`, \`--service-status\`, and \`--uninstall-service\` to manage the bundled systemd service explicitly; set \`PORTMASTER_APPIMAGE_SKIP_INTEGRATION=1\` to skip automatic service integration.
 
           Upstream release information: https://github.com/safing/portmaster/releases/tag/v${VERSION}
 

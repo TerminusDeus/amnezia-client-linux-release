@@ -1,0 +1,213 @@
+#!/bin/sh
+
+# Sourced by AppRun.sh before the application binary is selected.
+# Portmaster's UI talks to the root-owned portmaster.service systemd unit,
+# so the AppImage keeps that unit and its files synchronized from the
+# bundled payload. The helper requires root/polkit authorization only on the
+# first launch or when the AppImage version changes.
+
+_pm_version=$(cat "$APPDIR/share/portmaster/VERSION" 2>/dev/null || :)
+_pm_marker=/var/lib/portmaster/.portmaster-appimage-version
+_pm_lib_unit=/usr/lib/systemd/system/portmaster.service
+_pm_etc_unit=/etc/systemd/system/portmaster.service
+_pm_marker_version=
+if [ -r "$_pm_marker" ]; then
+	IFS= read -r _pm_marker_version < "$_pm_marker" || :
+fi
+
+_pm_get_core_version() {
+	[ -x /usr/lib/portmaster/portmaster-core ] || return 0
+	LC_ALL=C /usr/lib/portmaster/portmaster-core version 2>/dev/null | \
+		sed -n '1s/^Portmaster //p' || :
+}
+
+_pm_version_is_newer() {
+	[ -n "$1" ] && [ -n "$2" ] || return 1
+	[ "$1" != "$2" ] || return 1
+	[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+}
+
+_pm_stage_payload() {
+	_stage=$(mktemp -d "${TMPDIR:-/tmp}/portmaster-appimage.XXXXXX") || return 1
+	if ! {
+		cp "$APPDIR/share/portmaster/portmaster-service.sh" "$_stage/" &&
+		cp "$APPDIR/share/portmaster/portmaster.service" "$_stage/" &&
+		cp "$APPDIR/share/portmaster/portmaster.zip" "$_stage/" &&
+		cp "$APPDIR/share/portmaster/assets.zip" "$_stage/" &&
+		cp "$APPDIR/share/portmaster/VERSION" "$_stage/" &&
+		cp "$APPDIR/shared/bin/portmaster-core" "$_stage/" &&
+		mkdir -p "$_stage/intel" &&
+		cp -R "$APPDIR/share/portmaster/intel/." "$_stage/intel/"
+	}; then
+		rm -rf "$_stage"
+		return 1
+	fi
+	chmod 755 "$_stage" "$_stage/portmaster-service.sh" "$_stage/portmaster-core"
+	chmod 644 "$_stage/portmaster.service" "$_stage/portmaster.zip" \
+		"$_stage/assets.zip" "$_stage/VERSION"
+	find "$_stage/intel" -type d -exec chmod 755 {} +
+	find "$_stage/intel" -type f -exec chmod 644 {} +
+	printf '%s\n' "$_stage"
+}
+
+_pm_stage_script() {
+	_stage=$(mktemp -d "${TMPDIR:-/tmp}/portmaster-appimage.XXXXXX") || return 1
+	if ! {
+		cp "$APPDIR/share/portmaster/portmaster-service.sh" "$_stage/" &&
+		cp "$APPDIR/share/portmaster/VERSION" "$_stage/"
+	}; then
+		rm -rf "$_stage"
+		return 1
+	fi
+	chmod 755 "$_stage" "$_stage/portmaster-service.sh"
+	chmod 644 "$_stage/VERSION"
+	printf '%s\n' "$_stage"
+}
+
+_pm_run_service_helper() {
+	_pm_action=$1
+	if [ "$_pm_action" = install ]; then
+		_pm_stage=$(_pm_stage_payload) || {
+			err_msg "Failed to stage Portmaster service files"
+			return 1
+		}
+	else
+		_pm_stage=$(_pm_stage_script) || {
+			err_msg "Failed to stage the Portmaster service helper"
+			return 1
+		}
+	fi
+
+	if [ "$(id -u)" = 0 ]; then
+		if /bin/sh "$_pm_stage/portmaster-service.sh" "$_pm_action" "$_pm_stage" "$_pm_version"; then
+			_rc=0
+		else
+			_rc=$?
+		fi
+	elif run_gui_sudo --check >/dev/null 2>&1; then
+		if run_gui_sudo /bin/sh "$_pm_stage/portmaster-service.sh" "$_pm_action" "$_pm_stage" "$_pm_version"; then
+			_rc=0
+		else
+			_rc=$?
+		fi
+	else
+		rm -rf "$_pm_stage"
+		err_msg "Administrator privileges are required. Run this AppImage with --install-service using sudo or install pkexec."
+		return 1
+	fi
+
+	rm -rf "$_pm_stage"
+	return "$_rc"
+}
+
+_pm_needs_sync() {
+	[ -n "$_pm_version" ] || return 1
+
+	# Never manage systems that already have a service unit we did not install
+	# (for example from .deb/.rpm/AUR packages or manual setup).
+	if [ -f "$_pm_etc_unit" ]; then
+		return 1
+	fi
+	if [ -f "$_pm_lib_unit" ] && [ ! -f "$_pm_marker" ]; then
+		return 1
+	fi
+
+	if [ ! -f "$_pm_marker" ]; then
+		return 0
+	fi
+
+	_pm_core_version=$(_pm_get_core_version)
+
+	# Do not downgrade a service/core that is newer than this AppImage.
+	if [ -n "$_pm_marker_version" ] && \
+	   _pm_version_is_newer "$_pm_marker_version" "$_pm_version"; then
+		return 1
+	fi
+	if [ -n "$_pm_core_version" ] && \
+	   _pm_version_is_newer "$_pm_core_version" "$_pm_version"; then
+		return 1
+	fi
+
+	# Same version: only repair missing files.
+	if [ "$_pm_marker_version" = "$_pm_version" ] && \
+	   { [ -z "$_pm_core_version" ] || [ "$_pm_core_version" = "$_pm_version" ]; }; then
+		[ -f /usr/lib/portmaster/portmaster-core ] || return 0
+		[ -f /usr/lib/portmaster/portmaster.zip ] || return 0
+		[ -f /usr/lib/portmaster/assets.zip ] || return 0
+		[ -f "$_pm_lib_unit" ] || return 0
+		return 1
+	fi
+
+	# The bundled version is newer than the installed marker/core.
+	return 0
+}
+
+_pm_is_ui_launch() {
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+			--with-prompts|--with-notifications|--background|-b|--no-prompts|--no-notifications)
+				shift
+				;;
+			--log|--data|-d)
+				[ "$#" -ge 2 ] || return 1
+				shift 2
+				;;
+			--log=*|--data=*|-l*|-d*)
+				shift
+				;;
+			*)
+				return 1
+				;;
+		esac
+	done
+	return 0
+}
+
+case "${1:-}" in
+--service-status)
+	if [ -f "$_pm_marker" ]; then
+		echo "AppImage-managed Portmaster service marker: $_pm_marker_version"
+		_pm_core_version=$(_pm_get_core_version)
+		if [ -n "$_pm_core_version" ]; then
+			echo "Installed portmaster-core version: $_pm_core_version"
+		else
+			echo "Installed portmaster-core binary not found."
+		fi
+	else
+		echo "No AppImage-managed Portmaster service installation found."
+	fi
+	if [ -f "$_pm_lib_unit" ]; then
+		echo "Systemd unit: $_pm_lib_unit"
+	elif [ -f "$_pm_etc_unit" ]; then
+		echo "Systemd unit: $_pm_etc_unit"
+	else
+		echo "Systemd unit: not installed"
+	fi
+	exit 0
+	;;
+--install-service)
+	_pm_run_service_helper install || exit $?
+	exit 0
+	;;
+--uninstall-service)
+	_pm_run_service_helper uninstall || exit $?
+	exit 0
+	;;
+esac
+
+# Never trigger integration when dispatching portmaster-core directly.
+if [ "${ARG0##*/}" = portmaster-core ]; then
+	return 0
+fi
+_pm_is_ui_launch "$@" || return 0
+
+if [ "${PORTMASTER_APPIMAGE_SKIP_INTEGRATION:-0}" = 1 ]; then
+	return 0
+fi
+
+if _pm_needs_sync; then
+	if ! _pm_run_service_helper install; then
+		err_msg "Could not install the Portmaster system service. Run this AppImage with --install-service to retry."
+		exit 1
+	fi
+fi

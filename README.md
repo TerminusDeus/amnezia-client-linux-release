@@ -30,6 +30,7 @@ This action solves that by:
 - Downloading the primary `updates.safing.io` `.deb` (`Portmaster_<VERSION>_amd64.deb`) and extracting its internal layout with `dpkg-deb -c` to confirm both `portmaster` (UI) and `portmaster-core` (service daemon) are present
 - Falling back to an AUR `portmaster-bin` bootstrap with `updatemgr` if the `.deb` endpoint is unavailable
 - Bundling WebKitGTK, GTK3, the Tauri/WebKitGTK UI (`portmaster`), and the core service (`portmaster-core`) with `quick-sharun` (`DEPLOY_OPENGL=1`, `DEPLOY_WEBKIT2GTK=1`)
+- Bundling the UI archives (`portmaster.zip`, `assets.zip`), initial intel data, the upstream `portmaster.service` unit, and an AppRun hook/helper so the first UI launch can install and enable the system service automatically
 - Generating SHA256 checksums and publishing the AppImage and checksum in a GitHub release
 
 ## Available Downloads
@@ -86,15 +87,31 @@ chmod +x Portmaster-<VERSION>-x86_64.AppImage
 
 - The AppImage launches the **UI** (`portmaster`) in your user session. The privileged firewall component is `portmaster-core`, which is also bundled inside the AppImage.
 - `portmaster-core` requires **root** or `CAP_NET_ADMIN` (plus related network capabilities such as `CAP_NET_RAW`, `CAP_NET_BIND_SERVICE`, and `CAP_SYS_PTRACE`/`CAP_BPF`/`CAP_PERFMON` for full functionality) and kernel support for nfqueue, eBPF, and iptables to enforce firewall rules.
-- The UI integrates with the `portmaster.service` systemd unit when one is installed. The AppImage does not install a privileged system service automatically.
-- To run the bundled core from the AppImage itself with sufficient privileges, pass `portmaster-core` as the first argument (create `/var/lib/portmaster` first if needed):
+- On the first UI launch, the AppImage installs and enables `portmaster.service` (using `pkexec`, `lxqt-sudo`, or `run0` for authorization) and then launches the UI. The service runs `portmaster-core` with the capabilities from the upstream systemd unit.
+- The AppImage-managed installation owns:
+  - `/usr/lib/portmaster/portmaster-core`, `/usr/lib/portmaster/portmaster.zip`, and `/usr/lib/portmaster/assets.zip`
+  - `/usr/lib/systemd/system/portmaster.service`
+  - `/var/lib/portmaster/intel/` initial intel files (seeded only when missing; later core updates are preserved)
+
+  User configuration and runtime data in `/var/lib/portmaster` are not overwritten or removed.
+- If an existing Portmaster service from a `.deb`/`.rpm`/AUR package (or a custom `/etc/systemd/system/portmaster.service`) is present, the AppImage leaves it untouched and uses it instead of installing a second managed copy. Remove the distribution package first if you want the AppImage to manage the service.
+- When the AppImage version changes, the next launch prompts for authorization again and synchronizes the bundled core and UI archives with the service. A newer core already updated by Portmaster itself is not downgraded by an older AppImage.
+- Service management is also available explicitly:
+
+  ```bash
+  ./Portmaster-<VERSION>-x86_64.AppImage --install-service
+  ./Portmaster-<VERSION>-x86_64.AppImage --service-status
+  ./Portmaster-<VERSION>-x86_64.AppImage --uninstall-service
+  ```
+
+  `--uninstall-service` removes the AppImage-managed binaries, unit file, and marker while keeping configuration and data in `/var/lib/portmaster`.
+- To skip automatic service integration (for example in a container or CI), set `PORTMASTER_APPIMAGE_SKIP_INTEGRATION=1`.
+- To run the bundled core manually with sufficient privileges (for debugging), pass `portmaster-core` as the first argument (create `/var/lib/portmaster` first if needed):
 
   ```bash
   sudo mkdir -p /var/lib/portmaster
   sudo ./Portmaster-<VERSION>-x86_64.AppImage portmaster-core --log-dir=/var/lib/portmaster/log
   ```
-
-  For a permanent, managed service, install the official Portmaster package or configure a systemd unit that starts the bundled core with the required capabilities.
 
 ## Linux Runtime Notes
 

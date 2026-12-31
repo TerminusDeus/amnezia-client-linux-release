@@ -1,0 +1,132 @@
+#!/bin/sh
+
+# Install, update, or remove the Portmaster system service using the files
+# bundled in the AnyLinux AppImage. This script is executed as root (directly
+# or through pkexec/lxqt-sudo/run0) from a temporary staging directory.
+
+set -eu
+umask 022
+
+marker=/var/lib/portmaster/.portmaster-appimage-version
+unit_dir=/usr/lib/systemd/system
+unit_file=$unit_dir/portmaster.service
+alt_unit_file=/etc/systemd/system/portmaster.service
+bin_dir=/usr/lib/portmaster
+data_dir=/var/lib/portmaster
+intel_dir=$data_dir/intel
+
+die() {
+	printf 'Portmaster: %s\n' "$*" >&2
+	exit 1
+}
+
+require_root() {
+	[ "$(id -u)" = 0 ] || die "must be run as root"
+}
+
+has_foreign_service() {
+	# Never overwrite an administrator or distribution package unit in /etc.
+	[ -f "$alt_unit_file" ] && return 0
+	# A unit in /usr/lib without our marker belongs to a distro package.
+	[ -f "$unit_file" ] && [ ! -f "$marker" ] && return 0
+	return 1
+}
+
+require_systemd() {
+	command -v systemctl >/dev/null 2>&1 || die "systemctl is required to manage the Portmaster service"
+	[ -d /run/systemd/system ] || die "systemd is not running on this system"
+}
+
+cmd=${1:-}
+src=${2:-}
+version=${3:-}
+
+case "$cmd" in
+install)
+	require_root
+	[ -n "$src" ] && [ -d "$src" ] || die "missing payload staging directory"
+	[ -n "$version" ] || die "missing version"
+
+	case "$version" in
+		*[!A-Za-z0-9._+-]*) die "invalid version: $version" ;;
+	esac
+
+	for f in portmaster-core portmaster.zip assets.zip portmaster.service; do
+		[ -f "$src/$f" ] || die "missing bundled file: $f"
+	done
+
+	if has_foreign_service; then
+		die "a Portmaster system service that was not installed by this AppImage already exists. Remove the distribution package or its unit before installing the AppImage-managed service."
+	fi
+
+	require_systemd
+
+	# Stop any previous AppImage-managed service before replacing its files.
+	systemctl stop portmaster.service >/dev/null 2>&1 || :
+
+	install -d -m755 "$bin_dir"
+	# Drop any previous binary update index so the core rescans the files
+	# installed from this AppImage instead of trusting stale metadata.
+	rm -f "$bin_dir/index.json"
+	install -m755 "$src/portmaster-core" "$bin_dir/portmaster-core"
+	install -m644 "$src/portmaster.zip" "$bin_dir/portmaster.zip"
+	install -m644 "$src/assets.zip" "$bin_dir/assets.zip"
+
+	# Seed the initial intelligence data without overwriting data that the
+	# core has already updated or that belongs to an existing installation.
+	install -d -m755 "$data_dir" "$intel_dir"
+	if [ -d "$src/intel" ]; then
+		for f in "$src"/intel/*; do
+			[ -f "$f" ] || continue
+			dest=$intel_dir/${f##*/}
+			[ -e "$dest" ] || install -m644 "$f" "$dest"
+		done
+	fi
+
+	install -d -m755 "$unit_dir"
+	install -m644 "$src/portmaster.service" "$unit_file"
+	printf '%s\n' "$version" > "$marker"
+	chmod 644 "$marker"
+
+	if ! systemctl daemon-reload; then
+		rm -f "$marker" "$unit_file"
+		die "failed to reload the systemd manager configuration"
+	fi
+	if ! systemctl enable portmaster.service >/dev/null; then
+		rm -f "$marker" "$unit_file"
+		die "failed to enable portmaster.service"
+	fi
+
+	if systemctl restart portmaster.service >/dev/null 2>&1 || \
+	   systemctl start portmaster.service >/dev/null 2>&1; then
+		echo "Portmaster ${version} system service installed and started."
+	else
+		echo "Portmaster ${version} system service installed, but it could not be started." >&2
+		echo "Start it from the Portmaster UI or inspect: systemctl status portmaster.service" >&2
+	fi
+	;;
+
+uninstall)
+	if [ ! -f "$marker" ]; then
+		echo "No AppImage-managed Portmaster system service installation was found."
+		exit 0
+	fi
+
+	require_root
+	require_systemd
+
+	systemctl disable --now portmaster.service >/dev/null 2>&1 || :
+	rm -f "$unit_file"
+	rm -rf -- "$bin_dir"
+	rm -f "$marker"
+	systemctl daemon-reload >/dev/null 2>&1 || :
+	systemctl reset-failed portmaster.service >/dev/null 2>&1 || :
+
+	echo "Portmaster AppImage-managed system service removed."
+	echo "Configuration and data in $data_dir were kept."
+	;;
+
+*)
+	die "usage: $0 install <staging-dir> <version> | uninstall"
+	;;
+esac
