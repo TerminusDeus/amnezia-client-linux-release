@@ -202,9 +202,11 @@ _pm_has_system_leftovers() {
 
 _pm_remove_user_leftovers() {
 	[ -n "${HOME:-}" ] || return 0
-	_pm_user_config=${XDG_CONFIG_HOME:-$HOME/.config}
-	_pm_user_cache=${XDG_CACHE_HOME:-$HOME/.cache}
-	_pm_user_data=${XDG_DATA_HOME:-$HOME/.local/share}
+	# AppRun.lib redirects XDG_CACHE_HOME into AppImage-Cache, but CACHEDIR
+	# keeps the original host cache path computed before that redirection.
+	_pm_user_config=${CONFIGDIR:-${XDG_CONFIG_HOME:-$HOME/.config}}
+	_pm_user_cache=${CACHEDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
+	_pm_user_data=${DATADIR:-${XDG_DATA_HOME:-$HOME/.local/share}}
 
 	for _pm_path in \
 		"$_pm_user_config/io.safing.portmaster" \
