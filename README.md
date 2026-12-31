@@ -66,15 +66,16 @@ desktop/system integration.
 curl -fsSL https://raw.githubusercontent.com/inherelab/eget/master/.github/install.sh | sh
 
 # Install the newest release, pre-releases included
-eget install -p --asset AmneziaVPN --to ~/.local/bin/AmneziaVPN.AppImage \
-  TerminusDeus/amnezia-client-linux-release
+eget install --asset "AppImage" TerminusDeus/amnezia-client-linux-release \
+  --prerelease --name AmneziaClient.AppImage
 
 # Later, update it (eget re-resolves the newest pre-release)
-eget update --all
+eget update AmneziaClient.AppImage
 ```
 
-> `--asset AmneziaVPN` selects the AppImage and skips the `.sha256` file.
-> `-p` / `--prerelease` makes `eget` consider pre-releases.
+> `--asset "AppImage"` selects the AppImage asset, `--prerelease` makes `eget`
+> consider pre-releases, and `--name AmneziaClient.AppImage` records the package
+> under that name so `eget update AmneziaClient.AppImage` can update it later.
 
 #### With Gear Lever (GUI + system integration)
 
