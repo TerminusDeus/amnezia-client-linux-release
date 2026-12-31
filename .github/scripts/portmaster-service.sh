@@ -14,6 +14,7 @@ unit_file=$unit_dir/portmaster.service
 alt_unit_file=/etc/systemd/system/portmaster.service
 dropin_dir=/etc/systemd/system/portmaster.service.d
 dropin_file=$dropin_dir/10-portmaster-appimage-client.conf
+default_file=/etc/default/portmaster
 bin_dir=/usr/lib/portmaster
 data_dir=/var/lib/portmaster
 intel_dir=$data_dir/intel
@@ -171,7 +172,30 @@ uninstall)
 	echo "Configuration and data in $data_dir were kept."
 	;;
 
+purge)
+	require_root
+
+	if has_foreign_service; then
+		die "a Portmaster system service that was not installed by this AppImage exists. Remove the distribution package or its unit before purging AppImage leftovers."
+	fi
+
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl disable --now portmaster.service >/dev/null 2>&1 || :
+	fi
+
+	rm -f "$unit_file" "$dropin_file" "$client_marker" "$default_file"
+	rmdir "$dropin_dir" 2>/dev/null || :
+	rm -rf -- "$bin_dir" "$data_dir"
+
+	if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		systemctl daemon-reload >/dev/null 2>&1 || :
+		systemctl reset-failed portmaster.service >/dev/null 2>&1 || :
+	fi
+
+	echo "Removed all AppImage-managed Portmaster service files, configuration, and data."
+	;;
+
 *)
-	die "usage: $0 install <staging-dir> <version> [allowed-client] | uninstall"
+	die "usage: $0 install <staging-dir> <version> [allowed-client] | uninstall | purge"
 	;;
 esac

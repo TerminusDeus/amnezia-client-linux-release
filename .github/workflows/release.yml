@@ -518,6 +518,38 @@ jobs:
           test ! -e /etc/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf
           test -f /var/lib/portmaster/intel/index.json
           grep -qx 'disable --now portmaster.service' "$SYSTEMCTL_LOG"
+
+          # --purge removes service leftovers, system data, and user files.
+          mkdir -p ./_svc-test/home/.config/io.safing.portmaster \
+            ./_svc-test/home/.cache/portmaster \
+            ./_svc-test/home/.cache/AppImage-Cache/portmaster \
+            ./_svc-test/home/.local/share/io.safing.portmaster \
+            ./_svc-test/home/.local/share/portmaster \
+            ./_svc-test/home/.local/share/applications \
+            ./_svc-test/home/.local/share/icons
+          touch ./_svc-test/home/.config/io.safing.portmaster/config.json \
+            ./_svc-test/home/.cache/portmaster/cache \
+            ./_svc-test/home/.cache/AppImage-Cache/portmaster/cache \
+            ./_svc-test/home/.local/share/io.safing.portmaster/data \
+            ./_svc-test/home/.local/share/portmaster/data \
+            ./_svc-test/home/.local/share/applications/appimage.portmaster.desktop \
+            ./_svc-test/home/.local/share/icons/Portmaster.png \
+            /etc/default/portmaster
+          HOME="$PWD/_svc-test/home" \
+            APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-purge" \
+            "./${APPIMAGE}" --purge
+          test ! -e /usr/lib/portmaster
+          test ! -e /var/lib/portmaster
+          test ! -e /etc/default/portmaster
+          test ! -e /usr/lib/systemd/system/portmaster.service
+          test ! -e /etc/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf
+          test ! -e ./_svc-test/home/.config/io.safing.portmaster
+          test ! -e ./_svc-test/home/.cache/portmaster
+          test ! -e ./_svc-test/home/.cache/AppImage-Cache/portmaster
+          test ! -e ./_svc-test/home/.local/share/io.safing.portmaster
+          test ! -e ./_svc-test/home/.local/share/portmaster
+          test ! -e ./_svc-test/home/.local/share/applications/appimage.portmaster.desktop
+          test ! -e ./_svc-test/home/.local/share/icons/Portmaster.png
           rm -rf ./_svc-test
 
       - name: Create GitHub Release
@@ -546,7 +578,7 @@ jobs:
 
           On the first UI launch, the AppImage installs and enables \`portmaster.service\` using \`pkexec\`/\`lxqt-sudo\`/\`run0\` for authorization, then starts the UI. Existing distribution-managed Portmaster installations are left untouched, and newer core self-updates are not downgraded.
 
-          > \`portmaster-core\` requires root / \`CAP_NET_ADMIN\` (plus nfqueue/eBPF support) to enforce firewall rules. The AppImage launches the UI by default. Use \`--install-service\`, \`--service-status\`, and \`--uninstall-service\` to manage the bundled systemd service explicitly; set \`PORTMASTER_APPIMAGE_SKIP_INTEGRATION=1\` to skip automatic service integration.
+          > \`portmaster-core\` requires root / \`CAP_NET_ADMIN\` (plus nfqueue/eBPF support) to enforce firewall rules. The AppImage launches the UI by default. Use \`--install-service\`, \`--service-status\`, \`--uninstall-service\`, and \`--purge\` to manage the bundled systemd service explicitly; set \`PORTMASTER_APPIMAGE_SKIP_INTEGRATION=1\` to skip automatic service integration. \`--uninstall-service\` keeps Portmaster configuration/data, while \`--purge\` removes all Portmaster service and user leftovers.
 
           Upstream release information: https://github.com/safing/portmaster/releases/tag/v${VERSION}
 

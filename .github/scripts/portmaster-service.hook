@@ -191,6 +191,48 @@ _pm_is_ui_launch() {
 	return 0
 }
 
+_pm_has_system_leftovers() {
+	[ -e "$_pm_lib_unit" ] || \
+	[ -e "$_pm_etc_unit" ] || \
+	[ -e /usr/lib/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf ] || \
+	[ -e /usr/lib/portmaster ] || \
+	[ -e /var/lib/portmaster ] || \
+	[ -e /etc/default/portmaster ]
+}
+
+_pm_remove_user_leftovers() {
+	[ -n "${HOME:-}" ] || return 0
+	_pm_user_config=${XDG_CONFIG_HOME:-$HOME/.config}
+	_pm_user_cache=${XDG_CACHE_HOME:-$HOME/.cache}
+	_pm_user_data=${XDG_DATA_HOME:-$HOME/.local/share}
+
+	for _pm_path in \
+		"$_pm_user_config/io.safing.portmaster" \
+		"$_pm_user_cache/portmaster" \
+		"$_pm_user_cache/AppImage-Cache/portmaster" \
+		"$_pm_user_data/io.safing.portmaster" \
+		"$_pm_user_data/portmaster" \
+		"$_pm_user_data/applications/appimage.portmaster.desktop" \
+		"$_pm_user_data/icons/Portmaster.png"
+	do
+		if [ -e "$_pm_path" ] || [ -L "$_pm_path" ]; then
+			rm -rf -- "$_pm_path" || return 1
+		fi
+	done
+	rmdir "$_pm_user_cache/AppImage-Cache" 2>/dev/null || :
+}
+
+_pm_purge() {
+	if [ "$(id -u)" = 0 ] || _pm_has_system_leftovers; then
+		_pm_run_service_helper purge || return $?
+	fi
+	_pm_remove_user_leftovers || {
+		err_msg "Failed to remove some user Portmaster files"
+		return 1
+	}
+	echo "Portmaster AppImage leftovers removed for $HOME."
+}
+
 case "${1:-}" in
 --service-status)
 	if [ -f "$_pm_marker" ]; then
@@ -224,6 +266,10 @@ case "${1:-}" in
 	;;
 --uninstall-service)
 	_pm_run_service_helper uninstall || exit $?
+	exit 0
+	;;
+--purge)
+	_pm_purge || exit $?
 	exit 0
 	;;
 esac
