@@ -35,7 +35,7 @@ _pm_stage_payload() {
 		cp "$APPDIR/share/portmaster/portmaster.zip" "$_stage/" &&
 		cp "$APPDIR/share/portmaster/assets.zip" "$_stage/" &&
 		cp "$APPDIR/share/portmaster/VERSION" "$_stage/" &&
-		cp "$APPDIR/shared/bin/portmaster-core" "$_stage/" &&
+		cp "$APPDIR/share/portmaster/portmaster-core" "$_stage/" &&
 		mkdir -p "$_stage/intel" &&
 		cp -R "$APPDIR/share/portmaster/intel/." "$_stage/intel/"
 	}; then
@@ -128,10 +128,12 @@ _pm_needs_sync() {
 		return 1
 	fi
 
-	# Same version: only repair missing files.
+	# Same version: only repair missing files or a previously installed
+	# path-patched core whose /usr/lib/portmaster default was rewritten.
 	if [ "$_pm_marker_version" = "$_pm_version" ] && \
 	   { [ -z "$_pm_core_version" ] || [ "$_pm_core_version" = "$_pm_version" ]; }; then
 		[ -f /usr/lib/portmaster/portmaster-core ] || return 0
+		grep -aq '/usr/lib/portmaster' /usr/lib/portmaster/portmaster-core || return 0
 		[ -f /usr/lib/portmaster/portmaster.zip ] || return 0
 		[ -f /usr/lib/portmaster/assets.zip ] || return 0
 		[ -f "$_pm_lib_unit" ] || return 0

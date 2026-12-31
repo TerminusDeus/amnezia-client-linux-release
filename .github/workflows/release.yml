@@ -353,7 +353,14 @@ jobs:
           # AppRun hook and helper that install them as portmaster.service.
           # The core cannot serve the Angular UI without portmaster.zip and
           # assets.zip in its binary directory.
+          #
+          # Keep a pristine copy of portmaster-core outside shared/bin:
+          # quick-sharun rewrites hardcoded /usr/lib paths in deployed
+          # binaries to a random /tmp path for in-AppImage path mapping, but
+          # the installed systemd service runs outside the AppImage and needs
+          # the original /usr/lib/portmaster default.
           install -d -m755 AppDir/share/portmaster/intel
+          install -m755 "$PAYLOAD_DIR/portmaster-core" AppDir/share/portmaster/portmaster-core
           install -m644 "$PAYLOAD_DIR/portmaster.zip" AppDir/share/portmaster/portmaster.zip
           install -m644 "$PAYLOAD_DIR/assets.zip" AppDir/share/portmaster/assets.zip
           install -m644 "$PAYLOAD_DIR/portmaster.service" AppDir/share/portmaster/portmaster.service
@@ -366,6 +373,9 @@ jobs:
 
           test -x AppDir/bin/portmaster
           test -x AppDir/bin/portmaster-core
+          test -x AppDir/share/portmaster/portmaster-core
+          cmp "$PAYLOAD_DIR/portmaster-core" AppDir/share/portmaster/portmaster-core
+          grep -aq '/usr/lib/portmaster' AppDir/share/portmaster/portmaster-core
           test -f AppDir/share/portmaster/portmaster.zip
           test -f AppDir/share/portmaster/assets.zip
           test -f AppDir/share/portmaster/portmaster.service
@@ -432,6 +442,8 @@ jobs:
           # Exercise the packaged AppRun hook and helper through the AppImage.
           APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-install" "./${APPIMAGE}" --install-service
           test -x /usr/lib/portmaster/portmaster-core
+          cmp ./stage/payload/portmaster-core /usr/lib/portmaster/portmaster-core
+          grep -aq '/usr/lib/portmaster' /usr/lib/portmaster/portmaster-core
           test -f /usr/lib/portmaster/portmaster.zip
           test -f /usr/lib/portmaster/assets.zip
           test -f /usr/lib/systemd/system/portmaster.service
@@ -446,6 +458,40 @@ jobs:
           grep -q "AppImage-managed Portmaster service marker: ${VERSION}" ./_svc-test/status.txt
           grep -q "Installed portmaster-core version: ${VERSION}" ./_svc-test/status.txt
           grep -q "Systemd unit: /usr/lib/systemd/system/portmaster.service" ./_svc-test/status.txt
+
+          # Verify the installed core keeps the real /usr/lib/portmaster
+          # default (no --bin-dir override) and serves the bundled UI module.
+          mkdir -p ./_svc-test/core-data ./_svc-test/core-log
+          /usr/lib/portmaster/portmaster-core \
+            --log=info \
+            --log-dir="$PWD/_svc-test/core-log" \
+            --data-dir="$PWD/_svc-test/core-data" \
+            --api-address=127.0.0.1:1817 \
+            --disable-interception \
+            >./_svc-test/core.stdout 2>&1 &
+          core_pid=$!
+          ui_ok=false
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$core_pid" 2>/dev/null; then
+              break
+            fi
+            if curl -fsS --max-time 2 \
+              http://127.0.0.1:1817/ui/modules/portmaster/ \
+              -o ./_svc-test/ui.html; then
+              ui_ok=true
+              break
+            fi
+            sleep 1
+          done
+          kill "$core_pid" 2>/dev/null || :
+          wait "$core_pid" 2>/dev/null || :
+          if [ "$ui_ok" != true ]; then
+            echo "Installed portmaster-core did not serve its UI module" >&2
+            cat ./_svc-test/core.stdout >&2 || :
+            find ./_svc-test/core-log -maxdepth 1 -type f -exec tail -n 100 {} \; >&2 || :
+            exit 1
+          fi
+          grep -q '<title>Portmaster</title>' ./_svc-test/ui.html
 
           # Existing distribution-managed units must not be overwritten.
           install -Dm644 .github/scripts/portmaster.service /usr/lib/systemd/system/portmaster.service
