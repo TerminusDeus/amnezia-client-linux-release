@@ -233,30 +233,94 @@ jobs:
 
           # Bundle the Qt6 UI client and the root service binary so
           # quick-sharun deploys the runtime dependencies of both.
+          #
+          # The payload ships its own Qt 6.10.1 libraries in extracted/lib.
+          # quick-sharun resolves the binaries' absolute RUNPATH deps with
+          # plain ldd, which would mix the build host's system Qt 6.12.1
+          # into the AppImage (symbol lookup errors against the payload's
+          # Qt_6_PRIVATE_API). Point the deployment at the payload's Qt
+          # tree instead: QT_LOCATION selects the payload plugin/qml dirs,
+          # and LIB_DIR makes _lib4bin_get_lib_dst_dir strip the payload
+          # lib prefix so its Qt lands flat in AppDir/lib like everything
+          # else. The host's system Qt is then never pulled in.
+          export LIB_DIR="$PWD/extracted/lib"
+          export QT_LOCATION="$PWD/extracted"
+
+          # Place the payload's Qt plugin, qml, translation and qt.conf
+          # trees flat in AppDir before deployment. quick-sharun deploys
+          # only ELF files from ADD_DIR directories (never .qml/qmldir
+          # metadata), and its generated qt.conf targets nested
+          # lib/qt6/plugins layouts; the payload's own qt.conf uses
+          # "Prefix = ..", which makes sharun and Qt resolve the flat
+          # plugins/ and qml/ trees below AppDir. Deployment never
+          # overwrites already-placed files (cp -Lrn), and the flat tree
+          # lets the later lib.path scan find every payload plugin.
+          # (cp -a needs the destination dir to exist.)
+          mkdir -p AppDir/plugins AppDir/qml AppDir/translations AppDir/bin
+          cp -a extracted/plugins/. AppDir/plugins/
+          cp -a extracted/qml/. AppDir/qml/
+          cp -a extracted/translations/. AppDir/translations/
+          install -Dm644 extracted/bin/qt.conf AppDir/bin/qt.conf
+          # Sanity-check the payload trees the assertions below rely on.
+          test -f AppDir/plugins/platforms/libqxcb.so
+          test -f AppDir/qml/QtQuick/qmldir
+          test -f AppDir/translations/qt_en.qm
+          test -f AppDir/bin/qt.conf
+
           ./quick-sharun ./extracted/bin/AmneziaVPN ./extracted/bin/AmneziaVPN-service
 
-          # The upstream payload ships only the XCB platform plugin; bundle
-          # the Wayland plugin from the system qt6-wayland package (AUR
-          # amneziavpn-bin pattern) so Wayland sessions work without host
-          # Qt packages. quick-sharun already deploys the system qt6 plugin
-          # tree into AppDir; make sure the wayland platform plugin is
-          # present and resolves against the payload's bundled Qt libs.
-          _wl_plugin=$(find "$PWD/AppDir" -path '*/plugins/platforms/libqwayland*.so*' | head -n1 || true)
-          if [ -z "$_wl_plugin" ]; then
-            _wl_plugin=$(find /usr/lib/qt6/plugins/platforms -name 'libqwayland*.so*' 2>/dev/null | head -n1 || true)
-            if [ -n "$_wl_plugin" ]; then
-              install -Dm755 "$_wl_plugin" "AppDir/plugins/platforms/$(basename "$_wl_plugin")"
-              _wl_plugin="AppDir/plugins/platforms/$(basename "$_wl_plugin")"
-            fi
+          # The upstream payload ships only the XCB platform plugin. Bundle
+          # the Wayland platform plugin from qt6-base 6.10.1 — the exact Qt
+          # version the payload ships — so Wayland sessions work without any
+          # host Qt packages. This is the same member list the AUR
+          # amneziavpn-bin package uses (amnezia-vpn/amnezia-client#3139).
+          # libQt6WaylandClient lands flat in lib/ (its $ORIGIN rpath then
+          # resolves AppDir/lib); each plugin gets an $ORIGIN rpath that
+          # resolves AppDir/lib from its plugins/<subdir>/ location.
+          _wl_tmp=$(mktemp -d)
+          _wl_base_url="https://archive.archlinux.org/packages/q/qt6-base/qt6-base-6.10.1-1-x86_64.pkg.tar.zst"
+          _wl_wl_url="https://archive.archlinux.org/packages/q/qt6-wayland/qt6-wayland-6.10.1-1-x86_64.pkg.tar.zst"
+          _wl_ok=0
+          if curl -fsSL "$_wl_base_url" -o "$_wl_tmp/qt6-base.pkg.tar.zst" && \
+             curl -fsSL "$_wl_wl_url" -o "$_wl_tmp/qt6-wayland.pkg.tar.zst"; then
+            tar -xf "$_wl_tmp/qt6-base.pkg.tar.zst" -C "$_wl_tmp" \
+              usr/lib/libQt6WaylandClient.so.6.10.1 \
+              usr/lib/qt6/plugins/platforms/libqwayland.so \
+              usr/lib/qt6/plugins/wayland-decoration-client/libbradient.so \
+              usr/lib/qt6/plugins/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
+              usr/lib/qt6/plugins/wayland-shell-integration/libxdg-shell.so && \
+            tar -xf "$_wl_tmp/qt6-wayland.pkg.tar.zst" -C "$_wl_tmp" \
+              usr/lib/qt6/plugins/wayland-decoration-client/libadwaita.so && \
+            _wl_ok=1
           fi
-          if [ -n "$_wl_plugin" ]; then
-            # The payload's Qt 6.10 libs live in AppDir/lib; point the plugin
-            # there instead of the build host's paths.
-            patchelf --set-rpath '$ORIGIN/../../lib' "$_wl_plugin" || :
-            echo "Wayland platform plugin: $_wl_plugin"
+          if [ "$_wl_ok" = 1 ]; then
+            install -m755 "$_wl_tmp/usr/lib/libQt6WaylandClient.so.6.10.1" AppDir/lib/
+            for _p in platforms/libqwayland.so \
+                      wayland-decoration-client/libbradient.so \
+                      wayland-decoration-client/libadwaita.so \
+                      wayland-graphics-integration-client/libqt-plugin-wayland-egl.so \
+                      wayland-shell-integration/libxdg-shell.so; do
+              install -Dm755 "$_wl_tmp/usr/lib/qt6/plugins/$_p" "AppDir/plugins/$_p"
+              # Arch layout is usr/lib/qt6/plugins/<subdir>/, which needs
+              # $ORIGIN/../../../ to reach lib/; in the flat AppDir
+              # plugins/<subdir>/ layout it is $ORIGIN/../../lib.
+              patchelf --set-rpath '$ORIGIN/../../lib' "AppDir/plugins/$_p"
+            done
+            echo "Wayland plugins bundled: libQt6WaylandClient + 5 plugins (qt6-base/qt6-wayland 6.10.1)"
           else
-            echo "::warning::No Wayland platform plugin found to bundle"
+            echo "::warning::Could not download Qt 6.10.1 packages; no Wayland plugin bundled"
           fi
+          rm -rf "$_wl_tmp"
+
+          # Remove any stale nested lib copies (e.g. lib/__w/... trees that
+          # DEPLOY_QT deploys through symlink dependencies) so they cannot
+          # shadow the flat Qt 6.10.1 libs via the lib.path scan.
+          rm -rf AppDir/lib/__w
+          rm -rf AppDir/lib/qt6
+
+          # Verify the Qt 6.10.1 payload deployment landed flat in lib/.
+          test -f AppDir/lib/libQt6Core.so.6.10.1
+          test -f AppDir/lib/libQt6WebSockets.so.6.10.1
 
           # Bundle the files the privileged service needs in its stable
           # /usr/lib/AmneziaVPN location, plus the AppRun hook and helper
