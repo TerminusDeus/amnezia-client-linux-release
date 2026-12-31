@@ -330,23 +330,24 @@ jobs:
           # quick-sharun rewrites hardcoded paths in deployed binaries, but
           # the installed systemd service runs outside the AppImage and needs
           # the original binaries.
-          install -d -m755 AppDir/share/AmneziaVPN/service-files
+          install -d -m755 AppDir/share/AmneziaVPN
           install -m755 .github/scripts/amneziavpn-service.sh AppDir/share/AmneziaVPN/AmneziaVPN-service.sh
           install -m644 .github/scripts/amneziavpn-service.hook AppDir/bin/90-amneziavpn-service.hook
           for f in "$PWD"/stage/payload/*; do
-            install -m755 "$f" "AppDir/share/AmneziaVPN/service-files/$(basename "$f")"
+            install -m755 "$f" "AppDir/share/AmneziaVPN/$(basename "$f")"
           done
           printf '%s\n' "$VERSION" > AppDir/share/AmneziaVPN/VERSION
           chmod 644 AppDir/share/AmneziaVPN/VERSION
 
           test -x AppDir/bin/AmneziaVPN
-          test -x AppDir/share/AmneziaVPN/service-files/AmneziaVPN-service
-          test -x AppDir/share/AmneziaVPN/service-files/amneziawg-go
-          test -x AppDir/share/AmneziaVPN/service-files/openvpn
-          test -x AppDir/share/AmneziaVPN/service-files/tun2socks
-          test -f AppDir/share/AmneziaVPN/service-files/update-resolv-conf.sh
-          test -f AppDir/share/AmneziaVPN/service-files/geoip.dat
-          test -f AppDir/share/AmneziaVPN/service-files/geosite.dat
+          test -x AppDir/share/AmneziaVPN/AmneziaVPN-service
+          test -x AppDir/share/AmneziaVPN/amneziawg-go
+          test -x AppDir/share/AmneziaVPN/openvpn
+          test -x AppDir/share/AmneziaVPN/tun2socks
+          test -f AppDir/share/AmneziaVPN/update-resolv-conf.sh
+          test -f AppDir/share/AmneziaVPN/geoip.dat
+          test -f AppDir/share/AmneziaVPN/geosite.dat
+          test -f AppDir/share/AmneziaVPN/AmneziaVPN.service
           test -x AppDir/share/AmneziaVPN/AmneziaVPN-service.sh
           test -f AppDir/bin/90-amneziavpn-service.hook
           test "$(cat AppDir/share/AmneziaVPN/VERSION)" = "$VERSION"
