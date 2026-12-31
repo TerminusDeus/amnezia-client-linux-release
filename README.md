@@ -5,7 +5,7 @@
 
 
 <p align="center">
-  <a href="https://github.com/TerminusDeus/amnezia-client-linux-release/releases/latest" target="_blank"><img alt="release" src="https://img.shields.io/github/v/release/TerminusDeus/amnezia-client-linux-release?label=release&labelColor=%231e1e2e&color=%2300D4AA"></a>
+  <a href="https://github.com/TerminusDeus/amnezia-client-linux-release/releases" target="_blank"><img alt="release" src="https://img.shields.io/github/v/tag/TerminusDeus/amnezia-client-linux-release?label=release&labelColor=%231e1e2e&color=%2300D4AA&link=https%3A%2F%2Fgithub.com%2FTerminusDeus%2Famnezia-client-linux-release%2Freleases"></a>
   <span> </span>
   <a href="https://github.com/TerminusDeus/amnezia-client-linux-release/actions/workflows/release.yml" target="_blank"><img alt="build" src="https://img.shields.io/github/actions/workflow/status/TerminusDeus/amnezia-client-linux-release/release.yml?branch=main&labelColor=%231e1e2e&color=%2300D4AA"></a>
   <span> </span>
