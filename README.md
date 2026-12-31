@@ -48,30 +48,83 @@ sha256sum -c AmneziaVPN-<VERSION>-x86_64.AppImage.sha256
 
 ## Install and Update
 
-### Install with `bin`
+The AppImage can be installed and kept up to date with several tools. Because this
+repository publishes **pre-releases** (for example `5.1.2.1`), note which tools follow
+pre-releases and which follow only stable releases.
 
-Install the latest AmneziaVPN AppImage using [`bin`](https://github.com/marcosnils/bin):
+### Pre-releases with `eget` and Gear Lever
+
+[`eget`](https://github.com/inherelab/eget) downloads the newest release **including
+pre-releases** (`-p`), and [Gear Lever](https://github.com/mijorus/gearlever) can track
+this repository as a GitHub update source with pre-releases allowed — including one-click
+desktop/system integration.
+
+#### With `eget`
+
+```bash
+# Install eget
+curl -fsSL https://raw.githubusercontent.com/inherelab/eget/master/.github/install.sh | sh
+
+# Install the newest release, pre-releases included
+eget install -p --asset AmneziaVPN --to ~/.local/bin/AmneziaVPN.AppImage \
+  TerminusDeus/amnezia-client-linux-release
+
+# Later, update it (eget re-resolves the newest pre-release)
+eget update --all
+```
+
+> `--asset AmneziaVPN` selects the AppImage and skips the `.sha256` file.
+> `-p` / `--prerelease` makes `eget` consider pre-releases.
+
+#### With Gear Lever (GUI + system integration)
+
+Add the AppImage in [Gear Lever](https://github.com/mijorus/gearlever) and point it at this
+repository as the update source. In the GitHub update settings use:
+
+```text
+Repo:                TerminusDeus/amnezia-client-linux-release
+Release file name:   AmneziaVPN-*-x86_64.AppImage
+Allow pre-releases:  ON
+```
+
+With **Allow pre-releases** enabled, Gear Lever resolves the newest GitHub release (including
+pre-releases) and offers updates automatically. Integrating the AppImage adds it to your
+application menu and keeps it organized; Gear Lever replaces old versions with the latest
+release on update.
+
+You can also set the update source from the command line (Gear Lever 4.2+):
+
+```bash
+alias gearlever='flatpak run it.mijorus.gearlever'
+
+gearlever --set-update-source ./AmneziaVPN-*-x86_64.AppImage \
+  --manager GithubUpdater \
+  repo=TerminusDeus/amnezia-client-linux-release \
+  repo_filename='AmneziaVPN-*-x86_64.AppImage' \
+  allow_prereleases=1
+```
+
+### Stable releases with `bin`
+
+[`bin`](https://github.com/marcosnils/bin) installs and updates the AppImage as a managed
+binary. By default `bin` follows the **latest stable (non-prerelease)** release:
 
 ```bash
 # Install bin
 curl -fsSL https://marcosnils.github.io/bin/install.sh | sh
 
-# Install AmneziaVPN
+# Install AmneziaVPN (bin stores it as ~/.local/bin/amneziavpn.appimage)
 bin install -a https://github.com/TerminusDeus/amnezia-client-linux-release
 
 # Update AmneziaVPN
 bin update amneziavpn.appimage
 ```
 
-### Install and auto-update with Gear Lever
+To install a specific **pre-release**, pass its release-page URL instead of the repo:
 
-Add the AppImage in [Gear Lever](https://github.com/mijorus/gearlever) and configure the wildcard update URL:
-
-```text
-https://github.com/TerminusDeus/amnezia-client-linux-release/releases/download/*/AmneziaVPN-*-x86_64.AppImage
+```bash
+bin install -a https://github.com/TerminusDeus/amnezia-client-linux-release/releases/tag/v5.1.2.1
 ```
-
-Gear Lever resolves the wildcard against the latest GitHub release and offers updates automatically.
 
 ### Manual install
 
