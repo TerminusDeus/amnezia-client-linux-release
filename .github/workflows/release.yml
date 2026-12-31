@@ -438,6 +438,7 @@ jobs:
           export PATH="$PWD/_svc-test/bin:$PATH"
           export SYSTEMCTL_LOG="$PWD/_svc-test/systemctl.log"
           export APPIMAGE_EXTRACT_AND_RUN=1
+          REAL_APPIMAGE=$(realpath "./${APPIMAGE}")
 
           # Exercise the packaged AppRun hook and helper through the AppImage.
           APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-install" "./${APPIMAGE}" --install-service
@@ -449,6 +450,9 @@ jobs:
           test -f /usr/lib/systemd/system/portmaster.service
           test -f /var/lib/portmaster/intel/index.json
           test "$(cat /var/lib/portmaster/.portmaster-appimage-version)" = "$VERSION"
+          test "$(cat /var/lib/portmaster/.portmaster-appimage-client)" = "$REAL_APPIMAGE"
+          test -f /etc/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf
+          grep -q -- '--allowed-clients=' /etc/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf
           grep -qx 'stop portmaster.service' "$SYSTEMCTL_LOG"
           grep -qx 'daemon-reload' "$SYSTEMCTL_LOG"
           grep -qx 'enable portmaster.service' "$SYSTEMCTL_LOG"
@@ -457,6 +461,7 @@ jobs:
           APPIMAGE_TARGET_DIR="$PWD/_svc-test/app-status" "./${APPIMAGE}" --service-status | tee ./_svc-test/status.txt
           grep -q "AppImage-managed Portmaster service marker: ${VERSION}" ./_svc-test/status.txt
           grep -q "Installed portmaster-core version: ${VERSION}" ./_svc-test/status.txt
+          grep -qx "Authorized AppImage client: ${REAL_APPIMAGE}" ./_svc-test/status.txt
           grep -q "Systemd unit: /usr/lib/systemd/system/portmaster.service" ./_svc-test/status.txt
 
           # Verify the installed core keeps the real /usr/lib/portmaster
@@ -509,6 +514,8 @@ jobs:
           test ! -e /usr/lib/systemd/system/portmaster.service
           test ! -e /usr/lib/portmaster
           test ! -e /var/lib/portmaster/.portmaster-appimage-version
+          test ! -e /var/lib/portmaster/.portmaster-appimage-client
+          test ! -e /etc/systemd/system/portmaster.service.d/10-portmaster-appimage-client.conf
           test -f /var/lib/portmaster/intel/index.json
           grep -qx 'disable --now portmaster.service' "$SYSTEMCTL_LOG"
           rm -rf ./_svc-test

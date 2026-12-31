@@ -8,11 +8,28 @@
 
 _pm_version=$(cat "$APPDIR/share/portmaster/VERSION" 2>/dev/null || :)
 _pm_marker=/var/lib/portmaster/.portmaster-appimage-version
+_pm_client_marker=/var/lib/portmaster/.portmaster-appimage-client
 _pm_lib_unit=/usr/lib/systemd/system/portmaster.service
 _pm_etc_unit=/etc/systemd/system/portmaster.service
 _pm_marker_version=
 if [ -r "$_pm_marker" ]; then
 	IFS= read -r _pm_marker_version < "$_pm_marker" || :
+fi
+_pm_client_marker_value=
+if [ -r "$_pm_client_marker" ]; then
+	IFS= read -r _pm_client_marker_value < "$_pm_client_marker" || :
+fi
+
+# The root-owned core only trusts clients from its own binary directory. The
+# AppImage UI runs from a per-launch /tmp/.mount_* path, so authorize the
+# AppImage itself (the UI process's parent) via the core's supported
+# --allowed-clients flag.
+_pm_appimage=${APPIMAGE:-}
+if [ -n "$_pm_appimage" ]; then
+	_pm_appimage_resolved=$(realpath -- "$_pm_appimage" 2>/dev/null || readlink -f -- "$_pm_appimage" 2>/dev/null || :)
+	if [ -n "$_pm_appimage_resolved" ]; then
+		_pm_appimage=$_pm_appimage_resolved
+	fi
 fi
 
 _pm_get_core_version() {
@@ -67,11 +84,13 @@ _pm_stage_script() {
 _pm_run_service_helper() {
 	_pm_action=$1
 	if [ "$_pm_action" = install ]; then
+		_pm_extra=$_pm_appimage
 		_pm_stage=$(_pm_stage_payload) || {
 			err_msg "Failed to stage Portmaster service files"
 			return 1
 		}
 	else
+		_pm_extra=
 		_pm_stage=$(_pm_stage_script) || {
 			err_msg "Failed to stage the Portmaster service helper"
 			return 1
@@ -79,13 +98,13 @@ _pm_run_service_helper() {
 	fi
 
 	if [ "$(id -u)" = 0 ]; then
-		if /bin/sh "$_pm_stage/portmaster-service.sh" "$_pm_action" "$_pm_stage" "$_pm_version"; then
+		if /bin/sh "$_pm_stage/portmaster-service.sh" "$_pm_action" "$_pm_stage" "$_pm_version" "$_pm_extra"; then
 			_rc=0
 		else
 			_rc=$?
 		fi
 	elif run_gui_sudo --check >/dev/null 2>&1; then
-		if run_gui_sudo /bin/sh "$_pm_stage/portmaster-service.sh" "$_pm_action" "$_pm_stage" "$_pm_version"; then
+		if run_gui_sudo /bin/sh "$_pm_stage/portmaster-service.sh" "$_pm_action" "$_pm_stage" "$_pm_version" "$_pm_extra"; then
 			_rc=0
 		else
 			_rc=$?
@@ -113,6 +132,13 @@ _pm_needs_sync() {
 	fi
 
 	if [ ! -f "$_pm_marker" ]; then
+		return 0
+	fi
+
+	# Keep the core's allowed client synchronized when the AppImage is moved or
+	# when upgrading an installation that predates API client authorization.
+	if [ -n "$_pm_appimage" ] && \
+	   [ "$_pm_client_marker_value" != "$_pm_appimage" ]; then
 		return 0
 	fi
 
@@ -177,6 +203,11 @@ case "${1:-}" in
 		fi
 	else
 		echo "No AppImage-managed Portmaster service installation found."
+	fi
+	if [ -r "$_pm_client_marker" ]; then
+		printf 'Authorized AppImage client: %s\n' "$_pm_client_marker_value"
+	else
+		echo "Authorized AppImage client: not configured"
 	fi
 	if [ -f "$_pm_lib_unit" ]; then
 		echo "Systemd unit: $_pm_lib_unit"

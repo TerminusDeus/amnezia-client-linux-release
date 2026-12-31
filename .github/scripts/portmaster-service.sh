@@ -8,9 +8,12 @@ set -eu
 umask 022
 
 marker=/var/lib/portmaster/.portmaster-appimage-version
+client_marker=/var/lib/portmaster/.portmaster-appimage-client
 unit_dir=/usr/lib/systemd/system
 unit_file=$unit_dir/portmaster.service
 alt_unit_file=/etc/systemd/system/portmaster.service
+dropin_dir=/etc/systemd/system/portmaster.service.d
+dropin_file=$dropin_dir/10-portmaster-appimage-client.conf
 bin_dir=/usr/lib/portmaster
 data_dir=/var/lib/portmaster
 intel_dir=$data_dir/intel
@@ -37,9 +40,18 @@ require_systemd() {
 	[ -d /run/systemd/system ] || die "systemd is not running on this system"
 }
 
+quote_systemd_arg() {
+	_escaped=$(printf '%s' "$1" | sed \
+		-e 's/[\\"]/\\&/g' \
+		-e 's/%/%%/g' \
+		-e 's/\$/$$/g')
+	printf '"%s"' "$_escaped"
+}
+
 cmd=${1:-}
 src=${2:-}
 version=${3:-}
+allowed_client=${4:-}
 
 case "$cmd" in
 install)
@@ -51,6 +63,17 @@ install)
 		*[!A-Za-z0-9._+-]*) die "invalid version: $version" ;;
 	esac
 
+	if [ -n "$allowed_client" ]; then
+		case "$allowed_client" in
+			/*) ;;
+			*) die "allowed client path must be absolute: $allowed_client" ;;
+		esac
+		_newline='
+'
+		case "$allowed_client" in
+			*"$_newline"*|*"$(printf '\r')"*) die "invalid allowed client path" ;;
+		esac
+	fi
 	for f in portmaster-core portmaster.zip assets.zip portmaster.service; do
 		[ -f "$src/$f" ] || die "missing bundled file: $f"
 	done
@@ -85,15 +108,36 @@ install)
 
 	install -d -m755 "$unit_dir"
 	install -m644 "$src/portmaster.service" "$unit_file"
+
+	# The UI runs from a per-launch /tmp/.mount_* directory, while the core
+	# only authorizes clients under /usr/lib/portmaster by default. Allow the
+	# caller's AppImage path (the UI process's parent) through --allowed-clients
+	# without modifying the packaged unit template.
+	if [ -n "$allowed_client" ]; then
+		install -d -m755 "$dropin_dir"
+		_quoted_client=$(quote_systemd_arg "$allowed_client")
+		cat > "$dropin_file" <<EOF
+[Service]
+ExecStart=
+ExecStart=/usr/lib/portmaster/portmaster-core --log=\${LOGLEVEL} --log-dir=/var/lib/portmaster/log --allowed-clients=${_quoted_client}
+EOF
+		chmod 644 "$dropin_file"
+		printf '%s\n' "$allowed_client" > "$client_marker"
+		chmod 644 "$client_marker"
+	else
+		rm -f "$dropin_file" "$client_marker"
+		rmdir "$dropin_dir" 2>/dev/null || :
+	fi
+
 	printf '%s\n' "$version" > "$marker"
 	chmod 644 "$marker"
 
 	if ! systemctl daemon-reload; then
-		rm -f "$marker" "$unit_file"
+		rm -f "$marker" "$unit_file" "$dropin_file" "$client_marker"
 		die "failed to reload the systemd manager configuration"
 	fi
 	if ! systemctl enable portmaster.service >/dev/null; then
-		rm -f "$marker" "$unit_file"
+		rm -f "$marker" "$unit_file" "$dropin_file" "$client_marker"
 		die "failed to enable portmaster.service"
 	fi
 
@@ -116,7 +160,8 @@ uninstall)
 	require_systemd
 
 	systemctl disable --now portmaster.service >/dev/null 2>&1 || :
-	rm -f "$unit_file"
+	rm -f "$unit_file" "$dropin_file" "$client_marker"
+	rmdir "$dropin_dir" 2>/dev/null || :
 	rm -rf -- "$bin_dir"
 	rm -f "$marker"
 	systemctl daemon-reload >/dev/null 2>&1 || :
@@ -127,6 +172,6 @@ uninstall)
 	;;
 
 *)
-	die "usage: $0 install <staging-dir> <version> | uninstall"
+	die "usage: $0 install <staging-dir> <version> [allowed-client] | uninstall"
 	;;
 esac
